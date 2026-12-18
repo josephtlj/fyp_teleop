@@ -10,7 +10,7 @@ An assistive reach system: a Yahboom DOFBOT 6-DOF arm teleoperated through three
 - ROS2 Humble inside Yahboom's `dofbot_ai:3.0.2` container, `ROS_DOMAIN_ID=62`
 - The container is reused across boots (see `~/Docker_ROS.sh` on the Pi)
 
-Yahboom's own code (APP_DOFBOT, their example packages, Arm_Lib) is not part of this repository. Only their robot model is included, see URDF and STL files below.
+Yahboom's own code (APP_DOFBOT, their example packages, Arm_Lib) is not part of this repository. Only their robot model is included.
 
 ## Layout
 
@@ -67,12 +67,6 @@ fyp_teleop/
     └── dashboard.md             live dashboard
 ```
 
-### URDF and STL files
-
-An STL file holds the 3D shape of one part of the arm, such as the base or the gripper. A URDF file is a text file (XML) that describes the robot as a chain of links joined by joints. For each link it names the STL file to draw, and for each joint it gives the position, rotation axis and limits. The URDF does not contain the shapes itself, so Finder's preview can't show it. Open it in a text editor, or run `tools/view_urdf.sh` to see the assembled arm.
-
-The robot model is Yahboom's. The simplified meshes in `ros2/fyp_monitor/meshes` are made from their originals so the dashboard loads quickly.
-
 ## Notes
 
 - Everything installed inside the container is recorded in `tools/container_setup.sh`, so the container can be rebuilt.
@@ -80,5 +74,6 @@ The robot model is Yahboom's. The simplified meshes in `ros2/fyp_monitor/meshes`
 - The IMU data reaches ROS2 through `host/imu_ble_bridge.py` and the `fyp_imu_bridge` package. Start and stop both with `tools/imu_bridge.sh`. Details in `docs/ros2_bridge.md`.
 - The arm driver (`fyp_arm`) owns the arm and serves the Arm Console at http://yahboom.local:8081 for control, live 3D sync and calibration. Details in `docs/arm.md`.
 - A live dashboard starts on the Pi at boot. Open http://yahboom.local:8080/?ds=foxglove-websocket&ds.url=ws://yahboom.local:8765 in Chrome. Details in `docs/dashboard.md`. `tools/view_urdf.sh` opens an offline, labelled model of the arm.
+- The robot model is Yahboom's. The simplified meshes in `ros2/fyp_monitor/meshes` are made from their originals so the dashboard loads quickly.
 - Recordings and other large data live in `~/fyp_data` on the Pi, outside git. Back them up from the Mac with `tools/backup_from_pi.sh`.
 - Files created inside the container are owned by root. If git or an editor can't modify them, run `sudo chown -R pi:pi ~/colcon_ws/src/fyp_teleop` on the Pi.
