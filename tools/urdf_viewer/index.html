@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOFBOT Model</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f7,#16181b);--panel:light-dark(#ffffff,#1f2226);--ink:light-dark(#15171a,#e8e9eb);--muted:light-dark(#5d636b,#9aa0a8);--rule:light-dark(#d9dce1,#33373d);--acc:#e8743b}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,sans-serif}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 460px;height:100%}
+#view{position:relative;overflow:hidden}
+#view canvas{display:block}
+#status{position:absolute;left:16px;top:14px;color:var(--muted);font-size:13px}
+.panel{background:var(--panel);border-left:1px solid var(--rule);overflow-y:auto;padding:18px 20px}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:22px 0 8px}
+p.sub{color:var(--muted);margin:0 0 6px}
+.slider{display:grid;grid-template-columns:110px minmax(0,1fr) 62px;gap:8px;align-items:center;margin:6px 0}
+.slider label{font-weight:600;font-size:13px}
+.slider small{display:block;font-weight:400;color:var(--muted)}
+.slider output{text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.toggles label{display:flex;gap:8px;align-items:center;margin:4px 0}
+button{font:inherit;padding:6px 12px;border:1px solid var(--rule);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;color:var(--muted);font-weight:600;border-bottom:1px solid var(--ink);padding:4px 4px 4px 0}
+td{border-bottom:1px solid var(--rule);padding:5px 4px 5px 0;vertical-align:top;font-variant-numeric:tabular-nums}
+td:nth-child(3),td:nth-child(4){white-space:nowrap}
+.lbl{font:600 11px system-ui,sans-serif;padding:2px 6px;border-radius:4px;white-space:nowrap;pointer-events:none}
+.lbl.joint{background:var(--acc);color:#fff}
+.lbl.link{background:rgba(20,33,61,.85);color:#fff}
+.lbl.minor{opacity:.75;font-weight:500}
+.note{color:var(--muted);font-size:12px}
+@media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:55vh auto}.panel{border-left:0;border-top:1px solid var(--rule)}}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "urdf-loader":"https://cdn.jsdelivr.net/npm/urdf-loader@0.12.3/src/URDFLoader.js"
+}}
+</script>
+</head>
+<body>
+<div class="app">
+  <div id="view"><div id="status">Loading model (about 85 MB of meshes)...</div></div>
+  <div class="panel">
+    <h1>DOFBOT model</h1>
+    <p class="sub">Yahboom's official <code>dofbot.urdf</code>, the same file their kinematics service uses. Drag to rotate, scroll to zoom, right-drag to pan.</p>
+
+    <h2>Joints</h2>
+    <div id="sliders"></div>
+    <button id="zero">Reset to zero pose</button>
+
+    <h2>Show</h2>
+    <div class="toggles">
+      <label><input type="checkbox" id="tJoint" checked> Joint labels and rotation axes</label>
+      <label><input type="checkbox" id="tLink" checked> Link labels</label>
+      <label><input type="checkbox" id="tGrip"> Gripper linkage labels</label>
+      <label><input type="checkbox" id="tFrames"> Link coordinate frames (red x, green y, blue z)</label>
+    </div>
+
+    <h2>Joint table</h2>
+    <p class="note">Offsets are from the parent link's frame, in millimetres. Angles are in the URDF's radians shown as degrees.</p>
+    <div id="table"></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import URDFLoader from "urdf-loader";
+
+const ROLE = {
+  arm1_Joint: "Base rotation (servo 1)",
+  arm2_Joint: "Shoulder (servo 2)",
+  arm3_Joint: "Elbow (servo 3)",
+  arm4_Joint: "Wrist pitch (servo 4)",
+  arm5_Joint: "Wrist roll (servo 5)",
+  Rlink1_Joint: "Gripper (servo 6)",
+};
+const MAIN_LINKS = ["base_link", "arm1_Link", "arm2_Link", "arm3_Link", "arm4_Link", "arm5_Link", "Camera_Link", "Gripping_point_Link"];
+const deg = r => r * 180 / Math.PI;
+
+const view = document.getElementById("view");
+const status = document.getElementById("status");
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 10);
+camera.position.set(0.62, 0.42, 0.62);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+view.appendChild(renderer.domElement);
+const labels = new CSS2DRenderer();
+labels.domElement.style.position = "absolute";
+labels.domElement.style.top = "0";
+labels.domElement.style.pointerEvents = "none";
+view.appendChild(labels.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.24, 0);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(1, 2, 1.5);
+scene.add(sun);
+const grid = new THREE.GridHelper(0.6, 12, 0x888888, 0x555555);
+grid.material.opacity = 0.35;
+grid.material.transparent = true;
+scene.add(grid);
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h);
+  labels.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+function label(text, cls) {
+  const el = document.createElement("div");
+  el.className = "lbl " + cls;
+  el.textContent = text;
+  return new CSS2DObject(el);
+}
+
+const groups = { joint: [], link: [], grip: [], frames: [] };
+const linkTags = [];
+let built = false;
+
+// Meshes arrive after the model is built, so link labels move to their mesh centres once all are in.
+function placeLinkLabels() {
+  if (!built || pending) return;
+  for (const { link, tag } of linkTags) {
+    const box = new THREE.Box3();
+    link.children.filter(c => c.isURDFVisual).forEach(v => box.expandByObject(v));
+    if (!box.isEmpty()) tag.position.copy(link.worldToLocal(box.getCenter(new THREE.Vector3())));
+  }
+}
+
+const loader = new URDFLoader();
+loader.packages = { dofbot_urdf: "../../description/dofbot_urdf" };
+let pending = 0;
+loader.loadMeshCb = (path, manager, done) => {
+  pending++;
+  status.textContent = `Loading meshes (${pending} remaining)...`;
+  loader.defaultMeshLoader(path, manager, (mesh, err) => {
+    pending--;
+    status.textContent = pending ? `Loading meshes (${pending} remaining)...` : "";
+    if (mesh) mesh.traverse(o => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0xb9c0c9, metalness: 0.2, roughness: 0.55 }); });
+    done(mesh, err);
+    placeLinkLabels();
+  });
+};
+
+loader.load("../../description/dofbot_urdf/urdf/dofbot.urdf", robot => {
+  robot.rotation.x = -Math.PI / 2;
+  scene.add(robot);
+  build(robot);
+}, undefined, err => { status.textContent = "Could not load the URDF. Serve the repo with tools/view_urdf.sh, not file://"; console.error(err); });
+
+function build(robot) {
+  const sliders = document.getElementById("sliders");
+  const rows = [];
+  for (const [name, j] of Object.entries(robot.joints)) {
+    const o = j.origin ?? {};
+    const xyz = j.position.toArray().map(v => (v * 1000).toFixed(1)).join(", ");
+    const movable = j.jointType !== "fixed";
+    const lim = movable && j.jointType !== "continuous" ? `${deg(j.limit.lower).toFixed(0)}° to ${deg(j.limit.upper).toFixed(0)}°` : (j.jointType === "continuous" ? "follows gripper" : "fixed");
+    const mimic = j.mimicJoint ? `copies ${j.mimicJoint} × ${j.multiplier}` : "";
+    rows.push(`<tr><td><b>${name}</b>${ROLE[name] ? `<br>${ROLE[name]}` : ""}</td><td>${j.parent.name} → ${j.children.find(c => c.isURDFLink)?.name ?? ""}</td><td>${xyz}</td><td>${movable ? j.axis.toArray().join(" ") : ""}</td><td>${lim}${mimic ? `<br>${mimic}` : ""}</td></tr>`);
+
+    const isMain = name in ROLE;
+    if (movable) {
+      const tag = label(isMain ? `${name}` : name, isMain ? "joint" : "joint minor");
+      j.add(tag);
+      (isMain ? groups.joint : groups.grip).push(tag);
+      if (isMain) {
+        const arrow = new THREE.ArrowHelper(j.axis.clone().normalize(), new THREE.Vector3(), 0.045, 0xe8743b, 0.014, 0.009);
+        j.add(arrow);
+        groups.joint.push(arrow);
+      }
+    }
+    if (isMain) {
+      const row = document.createElement("div");
+      row.className = "slider";
+      row.innerHTML = `<label>${name}<small>${ROLE[name]}</small></label><input type="range" min="${j.limit.lower}" max="${j.limit.upper}" step="0.01" value="0"><output>0°</output>`;
+      const input = row.querySelector("input"), out = row.querySelector("output");
+      input.addEventListener("input", () => { robot.setJointValue(name, +input.value); out.textContent = `${deg(+input.value).toFixed(0)}°`; });
+      sliders.appendChild(row);
+    }
+  }
+  document.getElementById("table").innerHTML = `<table><thead><tr><th>Joint</th><th>Parent → child</th><th>Offset (mm)</th><th>Axis</th><th>Range</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+
+  for (const [name, link] of Object.entries(robot.links)) {
+    const main = MAIN_LINKS.includes(name);
+    const tag = label(name, main ? "link" : "link minor");
+    if (main && name !== "Gripping_point_Link") linkTags.push({ link, tag });
+    link.add(tag);
+    (main ? groups.link : groups.grip).push(tag);
+    const axes = new THREE.AxesHelper(0.03);
+    axes.visible = false;
+    link.add(axes);
+    groups.frames.push(axes);
+  }
+
+  document.getElementById("zero").onclick = () => {
+    for (const name of Object.keys(ROLE)) robot.setJointValue(name, 0);
+    sliders.querySelectorAll("input").forEach(i => { i.value = 0; i.nextElementSibling.textContent = "0°"; });
+  };
+  const bind = (id, key) => {
+    const box = document.getElementById(id);
+    const apply = () => groups[key].forEach(o => o.visible = box.checked);
+    box.addEventListener("change", apply);
+    apply();
+  };
+  bind("tJoint", "joint"); bind("tLink", "link"); bind("tGrip", "grip"); bind("tFrames", "frames");
+  built = true;
+  placeLinkLabels();
+}
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+  labels.render(scene, camera);
+});
+</script>
+</body>
+</html>

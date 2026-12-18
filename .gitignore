@@ -28,3 +28,6 @@ secrets*
 # Editors / OS
 .vscode/
 .DS_Store
+
+# Yahboom's DOFBOT meshes (84 MB). Copy from the container's dofbot_urdf package.
+description/dofbot_urdf/meshes/
