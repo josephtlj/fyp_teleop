@@ -1,0 +1,188 @@
+{
+  "configById": {
+    "3D!fyp_scene": {
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "cameraState": {
+        "perspective": true,
+        "distance": 0.95,
+        "phi": 65,
+        "thetaOffset": 140,
+        "targetOffset": [
+          0,
+          0.15,
+          0.2
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.01,
+        "far": 50
+      },
+      "scene": {
+        "enableStats": false,
+        "labelScaleFactor": 1,
+        "transforms": {
+          "showLabel": false,
+          "labelSize": 0.012,
+          "axisScale": 0.15,
+          "lineWidth": 1,
+          "editable": false
+        },
+        "meshUpAxis": "z_up"
+      },
+      "topics": {
+        "/robot_description": {
+          "visible": true,
+          "displayMode": "visual"
+        }
+      },
+      "layers": {
+        "fyp_grid": {
+          "visible": true,
+          "frameLocked": true,
+          "label": "Grid",
+          "instanceId": "fyp_grid",
+          "layerId": "foxglove.Grid",
+          "frameId": "base_link",
+          "size": 1,
+          "divisions": 20,
+          "lineWidth": 1,
+          "color": "#7a8794",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "order": 1
+        }
+      },
+      "transforms": {
+        "frame:Llink1_Link": {
+          "visible": false
+        },
+        "frame:Llink2_Link": {
+          "visible": false
+        },
+        "frame:Llink3_Link": {
+          "visible": false
+        },
+        "frame:Rlink1_Link": {
+          "visible": false
+        },
+        "frame:Rlink2_Link": {
+          "visible": false
+        },
+        "frame:Rlink3_Link": {
+          "visible": false
+        },
+        "frame:Camera_Link": {
+          "visible": false
+        },
+        "frame:imu_display": {
+          "visible": false
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      }
+    },
+    "DiagnosticSummary!fyp_boards": {
+      "topicToRender": "/imu/status",
+      "pinnedIds": [],
+      "hardwareIdFilter": "",
+      "sortByLevel": true
+    },
+    "Plot!fyp_joints": {
+      "paths": [
+        {
+          "value": "/joint_states.position[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "arm1 base"
+        },
+        {
+          "value": "/joint_states.position[1]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "arm2 shoulder"
+        },
+        {
+          "value": "/joint_states.position[2]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "arm3 elbow"
+        },
+        {
+          "value": "/joint_states.position[3]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "arm4 wrist pitch"
+        },
+        {
+          "value": "/joint_states.position[4]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "arm5 wrist roll"
+        }
+      ],
+      "title": "Arm joint angles (rad)",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 30
+    },
+    "RawMessages!fyp_imu": {
+      "topicPath": "/imu/hand.orientation",
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "expansion": "all"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "first": "3D!fyp_scene",
+    "second": {
+      "direction": "column",
+      "first": "DiagnosticSummary!fyp_boards",
+      "second": {
+        "direction": "column",
+        "first": "Plot!fyp_joints",
+        "second": "RawMessages!fyp_imu",
+        "splitPercentage": 60
+      },
+      "splitPercentage": 34
+    },
+    "splitPercentage": 62
+  }
+}

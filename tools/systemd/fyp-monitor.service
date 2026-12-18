@@ -1,0 +1,19 @@
+# Starts the live dashboard at boot. Install on the Pi with:
+#   sudo cp tools/systemd/fyp-monitor.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable fyp-monitor
+[Unit]
+Description=FYP live dashboard (foxglove_bridge and Lichtblick)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=pi
+ExecStart=/home/pi/colcon_ws/src/fyp_teleop/tools/monitor.sh start
+ExecStop=/home/pi/colcon_ws/src/fyp_teleop/tools/monitor.sh stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

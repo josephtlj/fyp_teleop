@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOFBOT Arm Console</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f4f6,#14161a);--panel:light-dark(#fff,#1d2025);--ink:light-dark(#14171c,#e9eaec);--muted:light-dark(#5c636c,#9aa1a9);--rule:light-dark(#d8dbe0,#30343a);--acc:#e8743b;--ok:#2e9d5b;--warn:#d1912c;--bad:#d64545}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,sans-serif}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 520px;height:100%}
+#view{position:relative;overflow:hidden}
+#view canvas{display:block}
+#badge{position:absolute;left:14px;top:12px;display:flex;gap:8px;flex-wrap:wrap}
+.pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--rule)}
+.pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
+.side{background:var(--panel);border-left:1px solid var(--rule);overflow-y:auto;padding:16px 18px 40px}
+h1{font-size:19px;margin:0}
+h2{font-size:14px;margin:20px 0 8px}
+.sub{color:var(--muted);margin:2px 0 12px;font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-size:13px;padding:7px 12px;border:1px solid var(--rule);border-radius:7px;background:transparent;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.danger{border-color:var(--bad);color:var(--bad)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.joint{border:1px solid var(--rule);border-radius:10px;padding:10px 12px;margin:8px 0}
+.jhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.jhead b{font-size:14px}
+.jhead small{color:var(--muted)}
+.read{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted);text-align:right;white-space:nowrap}
+.read strong{color:var(--ink);font-size:15px}
+input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 4px}
+.cal{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12px;color:var(--muted)}
+.cal input{width:64px;font:inherit;padding:3px 5px;border:1px solid var(--rule);border-radius:5px;background:transparent;color:var(--ink)}
+.cal label{display:flex;gap:4px;align-items:center}
+.cal button{padding:3px 8px;font-size:12px}
+ol{padding-left:18px;margin:6px 0}
+li{margin:3px 0}
+#msg{min-height:20px;font-size:13px;color:var(--muted);margin-top:8px}
+#msg.err{color:var(--bad)}
+a{color:var(--acc)}
+.speed{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+.speed input{width:120px;margin:0}
+@media(max-width:900px){.app{grid-template-columns:1fr;grid-template-rows:45vh auto}.side{border-left:0;border-top:1px solid var(--rule)}}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "urdf-loader":"https://cdn.jsdelivr.net/npm/urdf-loader@0.12.3/src/URDFLoader.js"
+}}
+</script>
+</head>
+<body>
+<div class="app">
+  <div id="view"><div id="badge"><span class="pill" id="conn">Connecting...</span><span class="pill" id="torque">Torque ?</span><span class="pill" id="saved"></span></div></div>
+  <div class="side">
+    <h1>DOFBOT Arm Console</h1>
+    <p class="sub">The 3D arm shows the real arm's measured position, 30 times a second. <a id="dash" href="#">Open the full dashboard</a></p>
+
+    <div class="bar">
+      <button class="primary" id="torqueOn">Torque on</button>
+      <button class="danger" id="torqueOff">Torque off</button>
+      <button id="hold">Hold here</button>
+      <button id="home">Zero pose</button>
+      <button id="rest">Rest pose</button>
+    </div>
+    <div class="bar" style="margin-top:10px">
+      <span class="speed">Slider speed <input type="range" id="speed" min="15" max="180" step="5" value="60"> <span id="speedv">60°/s</span></span>
+    </div>
+    <div id="msg"></div>
+
+    <h2>Joints</h2>
+    <div id="joints"></div>
+
+    <h2>Calibration</h2>
+    <ol class="sub">
+      <li>Torque on, press <b>Zero pose</b>. Every joint should point straight up, like the 3D model. If one is off, nudge its slider until it is straight, then press its <b>Set zero</b>.</li>
+      <li>Or torque off, hold the arm straight up by hand, and press <b>Set zero for all</b>.</li>
+      <li>Move each joint a little. If the 3D model turns the other way, flip its <b>Invert</b>.</li>
+      <li>Press <b>Save calibration</b>.</li>
+    </ol>
+    <div class="bar">
+      <button id="zeroAll">Set zero for all (joints 1 to 5)</button>
+      <button class="primary" id="save">Save calibration</button>
+      <button id="reload">Undo unsaved changes</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import URDFLoader from "urdf-loader";
+
+const $ = id => document.getElementById(id);
+const host = location.hostname;
+$("dash").href = `http://${host}:8080/?ds=foxglove-websocket&ds.url=ws://${host}:8765`;
+
+async function post(path, body = {}) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    say(typeof j.message === "string" ? j.message : "", !j.ok);
+    return j;
+  } catch (e) { say("Request failed: " + e, true); }
+}
+function say(text, err) { if (text) { $("msg").textContent = text; $("msg").className = err ? "err" : ""; } }
+
+// 3D view ----------------------------------------------------------------------------------
+const view = $("view");
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 10);
+// ?cam=x,y,z sets the starting viewpoint (three.js axes: y up, the board lies along -x)
+const cam = new URLSearchParams(location.search).get("cam")?.split(",").map(Number);
+camera.position.set(...(cam?.length === 3 ? cam : [0.45, 0.32, -0.35]));
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(devicePixelRatio);
+view.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.2, 0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1, 2, 1.5); scene.add(sun);
+const grid = new THREE.GridHelper(0.6, 12, 0x888888, 0x555555); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
+new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }).observe(view);
+
+let robot = null;
+const loader = new URDFLoader();
+loader.packages = { fyp_monitor: "/model" };
+loader.loadMeshCb = (path, manager, done) => loader.defaultMeshLoader(path, manager, (mesh, err) => {
+  if (mesh) mesh.traverse(o => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0xc3c9d1, metalness: 0.15, roughness: 0.6 }); });
+  done(mesh, err);
+});
+loader.load("/model/urdf/dofbot_light.urdf", r => { r.rotation.x = -Math.PI / 2; scene.add(r); robot = r; });
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+// Joint controls ---------------------------------------------------------------------------
+let state = null, built = false;
+const dragging = {}, lastSent = {};
+let speed = 60;
+$("speed").oninput = e => { speed = +e.target.value; $("speedv").textContent = speed + "°/s"; };
+
+function build(s) {
+  $("joints").innerHTML = s.servos.map(j => `
+    <div class="joint" id="j${j.servo}">
+      <div class="jhead"><div><b>${j.servo}. ${j.role}</b> <small>${j.name}</small></div>
+        <div class="read"><strong id="d${j.servo}">-</strong> servo · <span id="r${j.servo}">-</span> joint</div></div>
+      <input type="range" id="s${j.servo}" min="${j.min_deg}" max="${j.max_deg}" step="0.5">
+      <div class="cal">
+        <label>Zero <input id="z${j.servo}" type="number" step="0.5"></label>
+        <button data-zero="${j.servo}">Set zero</button>
+        <label><input type="checkbox" id="i${j.servo}"> Invert</label>
+        <label>Min <input id="mn${j.servo}" type="number" step="1"></label>
+        <label>Max <input id="mx${j.servo}" type="number" step="1"></label>
+      </div>
+    </div>`).join("");
+  for (const j of s.servos) {
+    const n = j.servo, slider = $("s" + n);
+    slider.addEventListener("pointerdown", () => dragging[n] = true);
+    slider.addEventListener("pointerup", () => setTimeout(() => dragging[n] = false, 600));
+    slider.addEventListener("input", () => {
+      const now = performance.now();
+      if (now - (lastSent[n] || 0) < 80) return;
+      lastSent[n] = now;
+      const cur = state?.servos[n - 1].deg ?? +slider.value;
+      const ms = Math.max(80, Math.abs(+slider.value - cur) / speed * 1000);
+      fetch("/api/servo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ servos: { [n]: +slider.value }, ms }) });
+    });
+    slider.addEventListener("change", () => post("/api/servo", { servos: { [n]: +slider.value }, ms: 300 }));
+    $("z" + n).addEventListener("change", e => post("/api/calibration", { servo: n, zero_deg: +e.target.value }));
+    $("i" + n).addEventListener("change", e => post("/api/calibration", { servo: n, direction: e.target.checked ? -1 : 1 }));
+    $("mn" + n).addEventListener("change", e => post("/api/calibration", { servo: n, min_deg: +e.target.value }));
+    $("mx" + n).addEventListener("change", e => post("/api/calibration", { servo: n, max_deg: +e.target.value }));
+  }
+  document.querySelectorAll("[data-zero]").forEach(b => b.onclick = () => post("/api/calibration/zero_here", { servos: [+b.dataset.zero] }));
+  built = true;
+}
+
+function render(s) {
+  if (!built) build(s);
+  $("conn").textContent = s.connected ? "Arm connected" : "Arm not connected";
+  $("conn").className = "pill " + (s.connected ? "ok" : "bad");
+  $("torque").textContent = s.torque === null ? "Torque unknown" : s.torque ? "Torque on" : "Torque off (move by hand)";
+  $("torque").className = "pill " + (s.torque ? "ok" : "warn");
+  $("saved").textContent = s.unsaved ? "Calibration not saved" : "Calibration saved";
+  $("saved").className = "pill " + (s.unsaved ? "warn" : "ok");
+  for (const j of s.servos) {
+    const n = j.servo, slider = $("s" + n);
+    $("d" + n).textContent = j.deg == null ? "no reply" : j.deg.toFixed(1) + "°";
+    const rad = s.joints[j.name];
+    $("r" + n).textContent = rad == null ? "-" : (rad * 180 / Math.PI).toFixed(1) + "°";
+    slider.min = j.min_deg; slider.max = j.max_deg;
+    slider.disabled = s.torque === false || !s.connected;
+    if (!dragging[n] && j.deg != null) slider.value = j.deg;
+    for (const [id, v] of [["z", j.zero_deg], ["mn", j.min_deg], ["mx", j.max_deg]])
+      if (document.activeElement !== $(id + n)) $(id + n).value = v;
+    $("i" + n).checked = j.direction < 0;
+  }
+  if (robot) for (const [name, rad] of Object.entries(s.joints)) robot.setJointValue(name, rad);
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state");
+    state = await r.json();
+    render(state);
+  } catch (e) {
+    $("conn").textContent = "Pi not reachable"; $("conn").className = "pill bad";
+  }
+  setTimeout(poll, 66);
+}
+poll();
+
+$("torqueOn").onclick = () => post("/api/torque", { on: true });
+$("torqueOff").onclick = () => { if (confirm("Torque off makes the arm go limp. Support it with your hand first. Continue?")) post("/api/torque", { on: false }); };
+$("hold").onclick = () => post("/api/hold");
+$("home").onclick = () => post("/api/home");
+$("rest").onclick = () => post("/api/rest");
+$("zeroAll").onclick = () => post("/api/calibration/zero_here", { servos: [1, 2, 3, 4, 5] });
+$("save").onclick = () => post("/api/calibration/save");
+$("reload").onclick = () => post("/api/calibration/reload");
+</script>
+</body>
+</html>

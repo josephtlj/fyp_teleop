@@ -6,6 +6,8 @@ BlueZ is only reachable from the host. The container shares the host network.
 Topics:
   /imu/<segment>  sensor_msgs/Imu, orientation only, stamped with the host's receive time
   /imu/status     diagnostic_msgs/DiagnosticArray at 1 Hz, one entry per board
+  /tf             imu_<segment> under the frame tf_parent, stacked tf_spacing_m apart, so the
+                  boards' orientation can be watched in a 3D view (when publish_tf is true)
 """
 import json
 import socket
@@ -15,9 +17,11 @@ import time
 import rclpy
 from builtin_interfaces.msg import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from geometry_msgs.msg import TransformStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
+from tf2_ros import TransformBroadcaster
 
 
 def to_stamp(t):
@@ -40,6 +44,10 @@ class ImuUdpNode(Node):
         self.segments = self.declare_parameter("segments", ["upper_arm", "forearm", "hand"]).value
         self.variance = self.declare_parameter("orientation_variance", 0.0012).value
         self.stale_after = self.declare_parameter("stale_after_s", 0.5).value
+        self.publish_tf = self.declare_parameter("publish_tf", True).value
+        self.tf_parent = self.declare_parameter("tf_parent", "imu_display").value
+        self.tf_spacing = self.declare_parameter("tf_spacing_m", 0.1).value
+        self.tf_pub = TransformBroadcaster(self) if self.publish_tf else None
 
         self.imu_pubs = {
             board: self.create_publisher(Imu, f"/imu/{segment}", qos_profile_sensor_data)
@@ -93,6 +101,15 @@ class ImuUdpNode(Node):
         imu.angular_velocity_covariance[0] = -1.0
         imu.linear_acceleration_covariance[0] = -1.0
         self.imu_pubs[board].publish(imu)
+        if self.tf_pub:
+            tf = TransformStamped()
+            tf.header.stamp = imu.header.stamp
+            tf.header.frame_id = self.tf_parent
+            tf.child_frame_id = imu.header.frame_id
+            # Board 1 on top, so the stack reads upper arm, forearm, hand from top to bottom.
+            tf.transform.translation.z = self.tf_spacing * (len(self.segments) - board)
+            tf.transform.rotation = imu.orientation
+            self.tf_pub.sendTransform(tf)
         now = time.time()
         with self.lock:
             state = self.boards[board]
