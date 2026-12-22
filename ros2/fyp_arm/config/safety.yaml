@@ -1,0 +1,18 @@
+# Safety limits the arm driver applies to every move, from the Arm Console, scripts and teleop.
+# Distances are in metres in the robot's base_link frame (x towards the gripper side, z up).
+
+# Fastest any servo may move, in degrees per second. Named poses (zero, rest) move at half this.
+max_speed_dps: 30
+# Largest single jump from the current position for a direct command, in degrees.
+# Named poses are exempt, since they are path checked below.
+max_step_deg: 30
+# Smallest gap allowed between the arm and the table, the base or a keep-out box.
+margin_m: 0.015
+# Height of the table surface (bottom of the suction cups).
+table_z_m: -0.012
+# A joint more than stall_deg behind where it should be for stall_s seconds stops the whole move.
+stall_deg: 8
+stall_s: 0.6
+# Extra no-go boxes, for example a wall or a monitor beside the arm:
+#   - {name: wall, min: [x, y, z], max: [x, y, z]}
+keep_out_boxes: []

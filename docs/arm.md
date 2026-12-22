@@ -10,12 +10,42 @@ http://yahboom.local:8081
 
 - A live 3D model that follows the real arm (servo angles read 30 times a second)
 - Torque on and off, Hold here, Zero pose (arm straight up) and Rest pose (Yahboom's fold)
-- A slider per servo, at an adjustable speed
+- A slider per servo, at an adjustable speed up to the safety cap
+- A Clearance indicator: the smallest gap between the arm and the table or base, green, amber
+  under twice the margin, red under the margin
 - Calibration: each joint's zero, direction (Invert) and limits, saved to
   `ros2/fyp_arm/config/arm_calibration.yaml`
 
 Torque off makes the arm go limp, so support it first. Turning torque back on first commands the
-current position, so the arm does not snap back to its last target.
+current position, so the arm does not snap back to its last target. A servo resting just outside its
+range (the elbow and wrist can read a few degrees below 0) is brought back in at the capped speed.
+
+## Safety
+
+Every move, from the console, the API or the ROS2 topics, goes through `fyp_arm/safety.py` with the
+limits in `ros2/fyp_arm/config/safety.yaml`. A move that fails a check is refused with the reason.
+
+| Layer | What it does | Default |
+|---|---|---|
+| Speed cap | Every move takes at least long enough to stay under the cap, whatever duration was asked for. Zero and Rest pose move at half | 30 deg/s |
+| Jump guard | A direct command may not move a servo further than this from where it is now. Zero and Rest pose are exempt but still path checked | 30 deg |
+| Keep-out zones | Before a move, the arm's elbow, forearm, wrist, camera and gripper are placed with the URDF along the whole path (every 2 deg). The move is refused if any part would come within the margin of the table, the base or electronics board (a height map of the base mesh), or a keep-out box | 15 mm |
+| Way out | A move that starts inside the margin is allowed only if the gap never shrinks, so the arm can be moved out but not further in | |
+| Stall stop | If a joint stays more than `stall_deg` behind where it should be for `stall_s`, the whole move stops and the arm holds where it is. The gripper is left out, since it stops short on purpose when it grips | 8 deg, 0.6 s |
+
+Add a keep-out box for anything near the arm, for example a wall, in base_link metres (x towards
+the gripper side, z up, table at z -0.012):
+
+```yaml
+keep_out_boxes:
+  - {name: wall, min: [0.25, -0.5, -0.02], max: [0.30, 0.5, 0.5]}
+```
+
+`POST /api/check {"servos": {...}}` (or `"dry_run": true` on `/api/servo`) runs every check and
+returns the planned targets and duration without moving the arm. Scripts should dry run first.
+
+Limits of the model: link thickness is approximated by spheres of 20 to 30 mm, the arm is not
+checked against itself, and the table is assumed flat at the base's suction cups.
 
 ## Ownership of the arm
 
@@ -35,8 +65,8 @@ in new shells. `tools/monitor.sh yahboom` hands the arm back to Yahboom's app.
 | `/arm/set_torque` | std_srvs/SetBool | |
 | `/arm/home`, `/arm/rest`, `/arm/hold` | std_srvs/Trigger | |
 
-Commands are clamped to each servo's limits. Without a duration, a move takes long enough to keep
-every servo under `speed_dps` (90 deg/s by default).
+Commands are clamped to each servo's limits and then checked as described under Safety. A rejected
+topic command is logged as a warning.
 
 ## Calibration model
 

@@ -41,8 +41,10 @@ fyp_teleop/
 │   ├── fyp_arm/                 arm driver and Arm Console (port 8081)
 │   │   ├── fyp_arm/dofbot_bus.py      talks to the arm controller over I2C
 │   │   ├── fyp_arm/arm_driver.py      ROS2 node, web API, calibration
+│   │   ├── fyp_arm/safety.py          speed cap, jump guard, keep-out zones, stall stop
 │   │   ├── console/index.html         Arm Console web page
-│   │   └── config/arm_calibration.yaml  servo zero, direction and limits per joint
+│   │   ├── config/arm_calibration.yaml  servo zero, direction and limits per joint
+│   │   └── config/safety.yaml         safety limits and keep-out boxes
 │   └── fyp_monitor/             starts everything for the live dashboard
 │       ├── launch/monitor.launch.py
 │       ├── urdf/dofbot_light.urdf     robot model pointing at the light meshes
@@ -63,7 +65,7 @@ fyp_teleop/
 └── docs/
     ├── imu_notes.md             firmware, calibration and test results
     ├── ros2_bridge.md           IMU bridge
-    ├── arm.md                   arm driver, Arm Console and calibration
+    ├── arm.md                   arm driver, Arm Console, calibration and safety
     └── dashboard.md             live dashboard
 ```
 
@@ -72,7 +74,7 @@ fyp_teleop/
 - Everything installed inside the container is recorded in `tools/container_setup.sh`, so the container can be rebuilt.
 - The `host/` scripts run on the Pi host in the venv `~/fyp_venv` (needs `bleak`). IMU firmware, calibration and test results are in `docs/imu_notes.md`.
 - The IMU data reaches ROS2 through `host/imu_ble_bridge.py` and the `fyp_imu_bridge` package. Start and stop both with `tools/imu_bridge.sh`. Details in `docs/ros2_bridge.md`.
-- The arm driver (`fyp_arm`) owns the arm and serves the Arm Console at http://yahboom.local:8081 for control, live 3D sync and calibration. Details in `docs/arm.md`.
+- The arm driver (`fyp_arm`) owns the arm and serves the Arm Console at http://yahboom.local:8081 for control, live 3D sync and calibration. Every move is checked against the safety limits in `ros2/fyp_arm/config/safety.yaml` (speed cap, jump guard, keep-out zones for the table and base, stall stop). Details in `docs/arm.md`.
 - A live dashboard starts on the Pi at boot. Open http://yahboom.local:8080/?ds=foxglove-websocket&ds.url=ws://yahboom.local:8765 in Chrome. Details in `docs/dashboard.md`. `tools/view_urdf.sh` opens an offline, labelled model of the arm.
 - The robot model is Yahboom's. The simplified meshes in `ros2/fyp_monitor/meshes` are made from their originals so the dashboard loads quickly.
 - Recordings and other large data live in `~/fyp_data` on the Pi, outside git. Back them up from the Mac with `tools/backup_from_pi.sh`.

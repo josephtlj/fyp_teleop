@@ -5,6 +5,8 @@ from launch import LaunchDescription
 from launch_ros.actions import Node
 
 CALIBRATION = "/root/colcon_ws/src/fyp_teleop/ros2/fyp_arm/config/arm_calibration.yaml"
+# Read from the repo, so edits to the safety limits apply on restart without a rebuild.
+SAFETY = "/root/colcon_ws/src/fyp_teleop/ros2/fyp_arm/config/safety.yaml"
 
 # Only meshes and images under package:// may be fetched through the bridge.
 MESH_ALLOWLIST = [r"^package://(?:[-\w%]+/)*[-\w%.]+\.(?:stl|STL|dae|obj|glb|gltf|png|jpg|jpeg)$"]
@@ -22,7 +24,7 @@ def generate_launch_description():
         # Publishes the real arm's measured joint angles and serves the Arm Console on port 8081.
         # The calibration file lives in the source tree so the console's edits survive rebuilds.
         Node(package="fyp_arm", executable="arm_driver", output="screen",
-             parameters=[{"calibration_file": CALIBRATION}]),
+             parameters=[{"calibration_file": CALIBRATION, "safety_file": SAFETY}]),
         # Puts the IMU boards' frames (published by fyp_imu_bridge) 30 cm beside the arm.
         Node(package="tf2_ros", executable="static_transform_publisher", output="screen",
              arguments=["--frame-id", "base_link", "--child-frame-id", "imu_display",

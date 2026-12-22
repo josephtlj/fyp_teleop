@@ -10,6 +10,10 @@ Topics:
 Services:
   /arm/set_torque (std_srvs/SetBool), /arm/home, /arm/rest, /arm/hold (std_srvs/Trigger)
 The Arm Console web page and its JSON API are served on http_port (default 8081).
+
+Every move goes through the checks in safety.py (limits in config/safety.yaml): a speed cap, a limit on
+how far one command may jump, a path check against the table, the base and keep-out boxes, and a stall
+stop that holds the arm if a joint falls behind where it should be.
 """
 import json
 import math
@@ -27,9 +31,11 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool, Trigger
 
-from fyp_arm.dofbot_bus import DofbotBus
+from fyp_arm.dofbot_bus import DofbotBus, in_range
+from fyp_arm.safety import Safety
 
 SERVOS = range(1, 7)
+ARM_SERVOS = range(1, 6)
 ROLES = {1: "Base rotation", 2: "Shoulder", 3: "Elbow", 4: "Wrist pitch", 5: "Wrist roll", 6: "Gripper"}
 CALIBRATION_HEADER = """\
 # How each servo angle (Arm_Lib degrees) maps to its URDF joint angle:
@@ -77,6 +83,10 @@ class Calibration:
         return next((s for s, j in self.joints.items() if j["name"] == name), None)
 
 
+class MoveRejected(ValueError):
+    pass
+
+
 def mimic_joints(urdf_path):
     """[(joint, source joint, multiplier, offset)] for every mimic joint in the URDF."""
     out = []
@@ -96,7 +106,10 @@ class ArmDriver(Node):
             "calibration_file", os.path.join(share, "config", "arm_calibration.yaml")).value)
         urdf = self.declare_parameter("urdf_file", os.path.join(monitor_share, "urdf", "dofbot_light.urdf")).value
         self.rate = self.declare_parameter("rate_hz", 30.0).value
-        self.speed = self.declare_parameter("speed_dps", 90.0).value
+        self.safety = Safety(
+            self.declare_parameter("safety_file", os.path.join(share, "config", "safety.yaml")).value,
+            urdf, os.path.join(monitor_share, "meshes", "base_link.stl"))
+        self.speed = self.safety.max_speed
         self.min_move_ms = self.declare_parameter("min_move_ms", 80).value
         port = self.declare_parameter("http_port", 8081).value
         self.console_dir = os.path.join(share, "console")
@@ -109,6 +122,9 @@ class ArmDriver(Node):
         self.read_fail = {s: 0 for s in SERVOS}
         self.target = {}  # servo -> deg, last commanded
         self.pending = None  # (targets, ms) waiting for the worker
+        self.motion = {}  # servo -> (start deg, target deg, start time, end time) of the move in progress
+        self.lagging_since = {}  # servo -> time it first fell more than stall_deg behind
+        self.alert = ""  # last rejected move or stall, shown in the Arm Console
         self.torque = None  # unknown until set through this node
         self.last_error = ""
         self.unsaved = False
@@ -139,33 +155,66 @@ class ArmDriver(Node):
 
     # Commands -------------------------------------------------------------------------------
 
-    def move(self, targets, ms=None, speed=None):
-        """Queues a move to targets {servo: deg}, clamped to the calibration limits."""
+    def joint_angles(self, servo_deg):
+        return {self.calib.joints[s]["name"]: self.calib.to_rad(s, d) for s, d in servo_deg.items() if s in ARM_SERVOS}
+
+    def plan(self, targets, ms=None, named=False):
+        """Checks a move to targets {servo: deg} and returns (targets, ms, message), or raises MoveRejected."""
         targets = {int(s): self.calib.clamp(int(s), float(d)) for s, d in targets.items() if int(s) in SERVOS}
         if not targets:
-            return {}
+            raise MoveRejected("No servo targets given.")
         with self.lock:
-            if ms is None:
-                start = {s: self.measured.get(s, self.target.get(s, d)) for s, d in targets.items()}
-                delta = max(abs(targets[s] - start[s]) for s in targets)
-                ms = max(self.min_move_ms, 1000 * delta / (speed or self.speed))
-            merged = dict(self.pending[0]) if self.pending else {}
-            merged.update(targets)
-            self.pending = (merged, int(ms))
-        return targets
+            here = dict(self.measured)
+            if self.pending:
+                targets = {**self.pending[0], **targets}
+        if len(here) < 6:
+            raise MoveRejected("The arm's position isn't known yet, so it can't be moved.")
+        if not named:
+            for s, d in targets.items():
+                if abs(d - here[s]) > self.safety.max_step:
+                    raise MoveRejected(f"Blocked: {ROLES[s].lower()} would jump {abs(d - here[s]):.0f} degrees in one "
+                                       f"command (the limit is {self.safety.max_step:.0f}). Move it in smaller steps.")
+        start = self.joint_angles(here)
+        end = {**start, **self.joint_angles(targets)}
+        ok, message, _ = self.safety.check_path(start, end)
+        if not ok:
+            raise MoveRejected(message)
+        speed = self.speed / 2 if named else self.speed
+        delta = max(abs(d - here[s]) for s, d in targets.items())
+        ms = max(int(ms or 0), self.min_move_ms, int(1000 * delta / speed))
+        return targets, ms, message
+
+    def move(self, targets, ms=None, named=False):
+        """Queues a checked move. Raises MoveRejected with the reason if it isn't safe."""
+        try:
+            targets, ms, message = self.plan(targets, ms, named)
+        except MoveRejected as e:
+            self.alert = str(e)
+            raise
+        with self.lock:
+            self.pending = (targets, ms)
+        return {"targets": targets, "ms": ms, "check": message}
 
     def home(self):
-        self.move({s: self.calib.joints[s]["zero_deg"] for s in range(1, 6)}, speed=self.speed / 2)
+        self.move({s: self.calib.joints[s]["zero_deg"] for s in ARM_SERVOS}, named=True)
         return "Moving to the zero pose"
 
     def rest(self):
-        self.move(dict(zip(SERVOS, self.calib.rest)), speed=self.speed / 2)
+        self.move(dict(zip(SERVOS, self.calib.rest)), named=True)
         return "Moving to the rest pose"
+
+    def hold_targets(self, here):
+        """Targets that keep the arm where it is. A servo resting just outside its range is brought back
+        in at the capped speed rather than snapping."""
+        inside = {s: in_range(s, d) for s, d in here.items()}
+        ms = max(200, int(1000 * max([abs(inside[s] - here[s]) for s in here] + [0]) / self.speed))
+        return inside, ms
 
     def hold(self):
         with self.lock:
             here = dict(self.measured)
-        self.move(here, ms=200)
+            self.pending = self.hold_targets(here) if len(here) == 6 else None
+            self.alert = ""
         return "Holding the current position"
 
     def set_torque(self, on):
@@ -177,9 +226,12 @@ class ArmDriver(Node):
                 here = dict(self.measured)
                 self.pending = None
             if len(here) == 6:
-                self.bus.write(here, 300)
+                # A servo resting just outside its range is brought back in at the capped speed.
+                inside, ms = self.hold_targets(here)
+                self.bus.write(inside, max(ms, 300))
                 with self.lock:
-                    self.target.update(here)
+                    self.target.update(inside)
+                    self.start_motion(here, inside, ms)
         self.bus.set_torque(on)
         self.torque = on
         return "Torque on" if on else "Torque off, the arm can be moved by hand"
@@ -190,10 +242,17 @@ class ArmDriver(Node):
             servo = self.calib.servo_of(name)
             if servo:
                 targets[servo] = self.calib.to_deg(servo, rad)
-        self.move(targets)
+        self.move_from_topic(targets)
 
     def on_servo_command(self, msg):
-        self.move({int(n.replace("servo", "")): d for n, d in zip(msg.name, msg.position) if n.startswith("servo")})
+        self.move_from_topic({int(n.replace("servo", "")): d for n, d in zip(msg.name, msg.position)
+                              if n.startswith("servo")})
+
+    def move_from_topic(self, targets):
+        try:
+            self.move(targets)
+        except MoveRejected as e:
+            self.get_logger().warn(str(e), throttle_duration_sec=2.0)
 
     def srv_torque(self, req, res):
         try:
@@ -203,7 +262,10 @@ class ArmDriver(Node):
         return res
 
     def srv_trigger(self, res, action):
-        res.message, res.success = action(), True
+        try:
+            res.message, res.success = action(), True
+        except MoveRejected as e:
+            res.message, res.success = str(e), False
         return res
 
     # Bus loop -------------------------------------------------------------------------------
@@ -220,6 +282,7 @@ class ArmDriver(Node):
                         self.bus.write(*pending)
                         with self.lock:
                             self.target.update(pending[0])
+                            self.start_motion(dict(self.measured), pending[0], pending[1])
                     except OSError as e:
                         self.last_error = f"write failed: {e}"
                 for servo in SERVOS:
@@ -230,8 +293,50 @@ class ArmDriver(Node):
                         else:
                             self.read_ok[servo] += 1
                             self.measured[servo] = deg
+                self.check_stall()
             self.publish()
             time.sleep(max(0.0, period - (time.monotonic() - start)))
+
+    def start_motion(self, here, targets, ms):
+        """Records where each servo should be over the next ms, for the stall check. Call with the lock held."""
+        now = time.monotonic()
+        for s, d in targets.items():
+            if s in here:
+                self.motion[s] = (here[s], in_range(s, d), now, now + ms / 1000.0)
+        self.lagging_since = {}
+
+    def check_stall(self):
+        """Stops the whole arm if a joint stays more than stall_deg behind where it should be."""
+        if self.torque is False:
+            return
+        now = time.monotonic()
+        with self.lock:
+            for s, (a, b, t0, t1) in list(self.motion.items()):
+                if s == 6:
+                    continue  # the gripper is meant to stop short when it closes on an object
+                expected = b if now >= t1 else a + (b - a) * (now - t0) / (t1 - t0)
+                lag = abs(self.measured.get(s, expected) - expected)
+                if lag <= self.safety.stall_deg:
+                    self.lagging_since.pop(s, None)
+                    if now > t1 + 1.0:
+                        del self.motion[s]
+                    continue
+                since = self.lagging_since.setdefault(s, now)
+                if now - since < self.safety.stall_s:
+                    continue
+                here = dict(self.measured)
+                self.alert = (f"Stopped: {ROLES[s].lower()} is stuck at {here[s]:.0f} degrees, {lag:.0f} behind where "
+                              f"it should be. Holding the arm where it is. Check for an obstacle.")
+                self.get_logger().error(self.alert)
+                self.motion, self.lagging_since = {}, {}
+                self.pending = None
+                break
+            else:
+                return
+        inside, ms = self.hold_targets(here)
+        self.bus.write(inside, ms)
+        with self.lock:
+            self.target.update(inside)
 
     def joint_positions(self):
         with self.lock:
@@ -278,9 +383,14 @@ class ArmDriver(Node):
         pos, measured = self.joint_positions()
         with self.lock:
             target = dict(self.target)
+        safety = {"max_speed_dps": self.speed, "max_step_deg": self.safety.max_step,
+                  "margin_mm": round(self.safety.margin * 1000), "alert": self.alert}
+        if len(measured) == 6:
+            gap, part, near = self.safety.clearance(self.joint_angles(measured))
+            safety.update(clearance_mm=round(gap * 1000), part=part, near=near)
         return {
             "connected": self.bus is not None, "error": self.last_error, "torque": self.torque,
-            "unsaved": self.unsaved, "speed_dps": self.speed,
+            "unsaved": self.unsaved, "speed_dps": self.speed, "safety": safety,
             "servos": [{"servo": s, "role": ROLES[s], **self.calib.joints[s],
                         "deg": measured.get(s), "target": target.get(s)} for s in SERVOS],
             "joints": pos, "rest_deg": self.calib.rest,
@@ -331,8 +441,12 @@ def make_handler(node):
 
         def dispatch(self, path, body):
             c = node.calib
-            if path == "/api/servo":
-                return node.move({int(k): v for k, v in body["servos"].items()}, body.get("ms"))
+            if path in ("/api/servo", "/api/check"):
+                targets = {int(k): v for k, v in body["servos"].items()}
+                if path == "/api/check" or body.get("dry_run"):
+                    targets, ms, message = node.plan(targets, body.get("ms"))
+                    return {"targets": targets, "ms": ms, "check": message, "dry_run": True}
+                return node.move(targets, body.get("ms"))
             if path == "/api/torque":
                 return node.set_torque(bool(body["on"]))
             if path in ("/api/home", "/api/rest", "/api/hold"):

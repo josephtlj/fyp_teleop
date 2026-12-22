@@ -54,7 +54,7 @@ a{color:var(--acc)}
 </head>
 <body>
 <div class="app">
-  <div id="view"><div id="badge"><span class="pill" id="conn">Connecting...</span><span class="pill" id="torque">Torque ?</span><span class="pill" id="saved"></span></div></div>
+  <div id="view"><div id="badge"><span class="pill" id="conn">Connecting...</span><span class="pill" id="torque">Torque ?</span><span class="pill" id="saved"></span><span class="pill" id="clear">Clearance ?</span></div></div>
   <div class="side">
     <h1>DOFBOT Arm Console</h1>
     <p class="sub">The 3D arm shows the real arm's measured position, 30 times a second. <a id="dash" href="#">Open the full dashboard</a></p>
@@ -67,7 +67,7 @@ a{color:var(--acc)}
       <button id="rest">Rest pose</button>
     </div>
     <div class="bar" style="margin-top:10px">
-      <span class="speed">Slider speed <input type="range" id="speed" min="15" max="180" step="5" value="60"> <span id="speedv">60°/s</span></span>
+      <span class="speed">Slider speed <input type="range" id="speed" min="5" max="30" step="5" value="20"> <span id="speedv">20°/s</span></span>
     </div>
     <div id="msg"></div>
 
@@ -138,7 +138,7 @@ renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, came
 // Joint controls ---------------------------------------------------------------------------
 let state = null, built = false;
 const dragging = {}, lastSent = {};
-let speed = 60;
+let speed = 20, lastAlert = "";
 $("speed").oninput = e => { speed = +e.target.value; $("speedv").textContent = speed + "°/s"; };
 
 function build(s) {
@@ -165,7 +165,8 @@ function build(s) {
       lastSent[n] = now;
       const cur = state?.servos[n - 1].deg ?? +slider.value;
       const ms = Math.max(80, Math.abs(+slider.value - cur) / speed * 1000);
-      fetch("/api/servo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ servos: { [n]: +slider.value }, ms }) });
+      fetch("/api/servo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ servos: { [n]: +slider.value }, ms }) })
+        .then(r => r.json()).then(j => { if (!j.ok) say(j.message, true); }).catch(() => {});
     });
     slider.addEventListener("change", () => post("/api/servo", { servos: { [n]: +slider.value }, ms: 300 }));
     $("z" + n).addEventListener("change", e => post("/api/calibration", { servo: n, zero_deg: +e.target.value }));
@@ -197,6 +198,14 @@ function render(s) {
       if (document.activeElement !== $(id + n)) $(id + n).value = v;
     $("i" + n).checked = j.direction < 0;
   }
+  const sf = s.safety || {};
+  if (sf.clearance_mm != null) {
+    $("clear").textContent = `Clearance ${sf.clearance_mm} mm`;
+    $("clear").title = `Closest: ${sf.part} to ${sf.near}. Limit ${sf.margin_mm} mm, max ${sf.max_speed_dps}°/s, max step ${sf.max_step_deg}°`;
+    $("clear").className = "pill " + (sf.clearance_mm < sf.margin_mm ? "bad" : sf.clearance_mm < 2 * sf.margin_mm ? "warn" : "ok");
+  }
+  if (sf.alert && sf.alert !== lastAlert) say(sf.alert, true);
+  lastAlert = sf.alert || "";
   if (robot) for (const [name, rad] of Object.entries(s.joints)) robot.setJointValue(name, rad);
 }
 

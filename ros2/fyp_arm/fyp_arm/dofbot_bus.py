@@ -26,9 +26,17 @@ def raw_to_deg(servo, raw):
     return 180.0 - deg if servo in MIRRORED else deg
 
 
+def in_range(servo, deg):
+    """The nearest angle the servo can be sent to (0 to 180 degrees, or 0 to 270 for servo 5)."""
+    return min(max(deg, 0.0), 270.0 if servo == 5 else 180.0)
+
+
 def deg_to_raw(servo, deg):
+    # Measured angles can sit a few degrees outside the servo range (servo 4 rests near -6).
+    # Clamp so the controller is never sent a position it can't reach.
     if servo == 5:
-        return int(round(3320.0 * deg / 270.0 + 380))
+        return int(round(3320.0 * min(max(deg, 0.0), 270.0) / 270.0 + 380))
+    deg = min(max(deg, 0.0), 180.0)
     if servo in MIRRORED:
         deg = 180.0 - deg
     return int(round(2200.0 * deg / 180.0 + 900))
