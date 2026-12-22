@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Display copy of Yahboom's dofbot_urdf/urdf/dofbot.urdf. Only the mesh paths differ: they point to
-     simplified meshes (within 3 mm of the originals), because the 38 MB originals are too large
-     to send through foxglove_bridge. Kinematics still use Yahboom's file. -->
+<!-- Display copy of Yahboom's dofbot_urdf/urdf/dofbot.urdf. Two changes:
+     The mesh paths point to simplified meshes (within 3 mm of the originals), because the 38 MB
+     originals are too large to send through foxglove_bridge.
+     arm5_Joint (wrist roll) allows -90 to +180 degrees instead of +-90, to match servo 5's 270 degree
+     range (servo 90 is joint 0). Yahboom's kinematics service still uses their file. -->
 <!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
      Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
      For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
@@ -332,8 +334,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-1.57"
-      upper="1.57"
+      lower="-1.5708"
+      upper="3.1416"
       effort="10"
       velocity="1000" />
   </joint>

@@ -8,6 +8,6 @@ joints:
   - {name: arm3_Joint, servo: 3, zero_deg: 90.0, direction: -1, scale: 1.0, min_deg: 0.0, max_deg: 180.0}
   - {name: arm4_Joint, servo: 4, zero_deg: 90.0, direction: -1, scale: 1.0, min_deg: 0.0, max_deg: 180.0}
   - {name: arm5_Joint, servo: 5, zero_deg: 90.0, direction: 1, scale: 1.0, min_deg: 0.0, max_deg: 270.0}
-  - {name: Rlink1_Joint, servo: 6, zero_deg: 30.0, direction: 1, scale: 0.6, min_deg: 0.0, max_deg: 180.0}
+  - {name: Rlink1_Joint, servo: 6, zero_deg: 0.0, direction: 1, scale: 0.58, min_deg: 0.0, max_deg: 180.0}
 # Yahboom's folded rest pose, servo 1 to 6
 rest_deg: [90.0, 150.0, 0.0, 0.0, 90.0, 30.0]

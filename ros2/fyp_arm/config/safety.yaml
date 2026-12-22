@@ -2,7 +2,7 @@
 # Distances are in metres in the robot's base_link frame (x towards the gripper side, z up).
 
 # Fastest any servo may move, in degrees per second. Named poses (zero, rest) move at half this.
-max_speed_dps: 30
+max_speed_dps: 50
 # Largest single jump from the current position for a direct command, in degrees.
 # Named poses are exempt, since they are path checked below.
 max_step_deg: 30

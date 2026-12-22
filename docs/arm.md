@@ -16,6 +16,9 @@ http://yahboom.local:8081
 - Calibration: each joint's zero, direction (Invert) and limits, saved to
   `ros2/fyp_arm/config/arm_calibration.yaml`
 
+Torque off is disabled for now (the console button and `POST /api/torque` without `"force": true`).
+Twice, turning torque back on left most servos ignoring commands until the arm was power cycled.
+
 Torque off makes the arm go limp, so support it first. Turning torque back on first commands the
 current position, so the arm does not snap back to its last target. A servo resting just outside its
 range (the elbow and wrist can read a few degrees below 0) is brought back in at the capped speed.
@@ -27,8 +30,8 @@ limits in `ros2/fyp_arm/config/safety.yaml`. A move that fails a check is refuse
 
 | Layer | What it does | Default |
 |---|---|---|
-| Speed cap | Every move takes at least long enough to stay under the cap, whatever duration was asked for. Zero and Rest pose move at half | 30 deg/s |
-| Jump guard | A direct command may not move a servo further than this from where it is now. Zero and Rest pose are exempt but still path checked | 30 deg |
+| Speed cap | Every move takes at least long enough to stay under the cap, whatever duration was asked for. Console sliders move at the Slider speed, up to the cap. Zero and Rest pose move at half | 50 deg/s |
+| Jump guard | A command from a script or a ROS2 topic may not move a servo further than this from where it is now. Console sliders and the Zero and Rest pose are exempt, since a person is watching, but are still path checked | 30 deg |
 | Keep-out zones | Before a move, the arm's elbow, forearm, wrist, camera and gripper are placed with the URDF along the whole path (every 2 deg). The move is refused if any part would come within the margin of the table, the base or electronics board (a height map of the base mesh), or a keep-out box | 15 mm |
 | Way out | A move that starts inside the margin is allowed only if the gap never shrinks, so the arm can be moved out but not further in | |
 | Stall stop | If a joint stays more than `stall_deg` behind where it should be for `stall_s`, the whole move stops and the arm holds where it is. The gripper is left out, since it stops short on purpose when it grips | 8 deg, 0.6 s |
@@ -74,6 +77,14 @@ topic command is logged as a warning.
 
 Servo degrees follow Arm_Lib: servos 1 to 4 and 6 cover 0 to 180, servo 5 covers 0 to 270, and
 servos 2, 3 and 4 are mirrored. The defaults assume servo 90 is the URDF zero for joints 1 to 5.
+Shoulder, elbow and wrist pitch are inverted (direction -1), checked against the real arm. Base,
+wrist roll and gripper turn the same way as the model.
+
+- Wrist roll covers servo 0 to 270, which is joint -90 to +180 degrees. The dashboard model
+  (`ros2/fyp_monitor/urdf/dofbot_light.urdf`) allows that range. Yahboom's original stops at +-90.
+- Gripper: servo 0 is fully open (joint 0) and servo 155 fully closed (1.57 rad), so the scale is
+  0.58. Above 155 the servo squeezes harder, which the model shows as closed.
+- The driver shows every joint within the model's limits, so the console and the dashboard agree.
 
 ## Bus findings (2026-12-18)
 
@@ -83,4 +94,5 @@ servos 2, 3 and 4 are mirrored. The defaults assume servo 90 is the URDF zero fo
 | A write to servo N within about 10 ms after reading servo N is silently dropped. Other servos are not affected | Writes wait 15 ms after the last read |
 | The first read after a write can return 0 | Treated as no reply, the last good value is kept |
 | Arm_Lib rounds to whole degrees and returns None just outside 0 to 180 | The driver keeps raw resolution (about 0.08 deg), so servo 3 resting at -1 deg still reads |
+| Separate commands to several servos sent back to back can be dropped (Zero pose moved only some joints) | A move of two to five servos is sent as one command for all six, the others at their current target |
 | The earlier "write after read is dropped" problem with Arm_Lib also involved Yahboom's app using the bus at the same time | Only the driver uses the bus now |

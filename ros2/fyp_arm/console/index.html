@@ -61,13 +61,13 @@ a{color:var(--acc)}
 
     <div class="bar">
       <button class="primary" id="torqueOn">Torque on</button>
-      <button class="danger" id="torqueOff">Torque off</button>
+      <button class="danger" id="torqueOff" disabled title="Disabled for now: turning torque back on has left the servos unresponsive until a power cycle">Torque off</button>
       <button id="hold">Hold here</button>
       <button id="home">Zero pose</button>
       <button id="rest">Rest pose</button>
     </div>
     <div class="bar" style="margin-top:10px">
-      <span class="speed">Slider speed <input type="range" id="speed" min="5" max="30" step="5" value="20"> <span id="speedv">20°/s</span></span>
+      <span class="speed">Slider speed <input type="range" id="speed" min="5" max="50" step="5" value="20"> <span id="speedv">20°/s</span></span>
     </div>
     <div id="msg"></div>
 
@@ -163,12 +163,11 @@ function build(s) {
       const now = performance.now();
       if (now - (lastSent[n] || 0) < 80) return;
       lastSent[n] = now;
-      const cur = state?.servos[n - 1].deg ?? +slider.value;
-      const ms = Math.max(80, Math.abs(+slider.value - cur) / speed * 1000);
-      fetch("/api/servo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ servos: { [n]: +slider.value }, ms }) })
+      fetch("/api/servo", { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ servos: { [n]: +slider.value }, speed_dps: speed, interactive: true }) })
         .then(r => r.json()).then(j => { if (!j.ok) say(j.message, true); }).catch(() => {});
     });
-    slider.addEventListener("change", () => post("/api/servo", { servos: { [n]: +slider.value }, ms: 300 }));
+    slider.addEventListener("change", () => post("/api/servo", { servos: { [n]: +slider.value }, speed_dps: speed, interactive: true }));
     $("z" + n).addEventListener("change", e => post("/api/calibration", { servo: n, zero_deg: +e.target.value }));
     $("i" + n).addEventListener("change", e => post("/api/calibration", { servo: n, direction: e.target.checked ? -1 : 1 }));
     $("mn" + n).addEventListener("change", e => post("/api/calibration", { servo: n, min_deg: +e.target.value }));

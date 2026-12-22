@@ -87,6 +87,16 @@ class MoveRejected(ValueError):
     pass
 
 
+def joint_limits(urdf_path):
+    """{joint: (lower, upper)} in rad for every revolute joint in the URDF."""
+    out = {}
+    for j in ET.parse(urdf_path).getroot().findall("joint"):
+        lim = j.find("limit")
+        if j.get("type") == "revolute" and lim is not None:
+            out[j.get("name")] = (float(lim.get("lower")), float(lim.get("upper")))
+    return out
+
+
 def mimic_joints(urdf_path):
     """[(joint, source joint, multiplier, offset)] for every mimic joint in the URDF."""
     out = []
@@ -115,6 +125,7 @@ class ArmDriver(Node):
         self.console_dir = os.path.join(share, "console")
         self.model_dir = monitor_share
         self.mimics = mimic_joints(urdf)
+        self.limits = joint_limits(urdf)
 
         self.lock = threading.Lock()
         self.measured = {}  # servo -> deg, last good reading
@@ -158,8 +169,12 @@ class ArmDriver(Node):
     def joint_angles(self, servo_deg):
         return {self.calib.joints[s]["name"]: self.calib.to_rad(s, d) for s, d in servo_deg.items() if s in ARM_SERVOS}
 
-    def plan(self, targets, ms=None, named=False):
-        """Checks a move to targets {servo: deg} and returns (targets, ms, message), or raises MoveRejected."""
+    def plan(self, targets, ms=None, named=False, speed=None, interactive=False):
+        """Checks a move to targets {servo: deg} and returns (targets, ms, message), or raises MoveRejected.
+
+        speed (deg/s) slows the move below the cap. interactive moves come from a person at the Arm
+        Console, who can see the arm and press Hold, so they skip the jump guard but keep every other check.
+        """
         targets = {int(s): self.calib.clamp(int(s), float(d)) for s, d in targets.items() if int(s) in SERVOS}
         if not targets:
             raise MoveRejected("No servo targets given.")
@@ -169,7 +184,7 @@ class ArmDriver(Node):
                 targets = {**self.pending[0], **targets}
         if len(here) < 6:
             raise MoveRejected("The arm's position isn't known yet, so it can't be moved.")
-        if not named:
+        if not named and not interactive:
             for s, d in targets.items():
                 if abs(d - here[s]) > self.safety.max_step:
                     raise MoveRejected(f"Blocked: {ROLES[s].lower()} would jump {abs(d - here[s]):.0f} degrees in one "
@@ -179,15 +194,16 @@ class ArmDriver(Node):
         ok, message, _ = self.safety.check_path(start, end)
         if not ok:
             raise MoveRejected(message)
-        speed = self.speed / 2 if named else self.speed
+        cap = self.speed / 2 if named else self.speed
+        speed = min(float(speed), cap) if speed else cap
         delta = max(abs(d - here[s]) for s, d in targets.items())
         ms = max(int(ms or 0), self.min_move_ms, int(1000 * delta / speed))
         return targets, ms, message
 
-    def move(self, targets, ms=None, named=False):
+    def move(self, targets, ms=None, named=False, speed=None, interactive=False):
         """Queues a checked move. Raises MoveRejected with the reason if it isn't safe."""
         try:
-            targets, ms, message = self.plan(targets, ms, named)
+            targets, ms, message = self.plan(targets, ms, named, speed, interactive)
         except MoveRejected as e:
             self.alert = str(e)
             raise
@@ -277,6 +293,14 @@ class ArmDriver(Node):
             if self.bus is not None:
                 with self.lock:
                     pending, self.pending = self.pending, None
+                if pending and 1 < len(pending[0]) < 6:
+                    # Separate commands sent back to back can be dropped by the controller, so a move
+                    # of several servos goes out as one command for all six. Servos not in the move
+                    # are sent their current target, so they stay where they are.
+                    with self.lock:
+                        rest = {s: self.target.get(s, self.measured.get(s)) for s in SERVOS if s not in pending[0]}
+                    if None not in rest.values():
+                        pending = ({**rest, **pending[0]}, pending[1])
                 if pending:
                     try:
                         self.bus.write(*pending)
@@ -343,6 +367,10 @@ class ArmDriver(Node):
             measured = dict(self.measured)
         pos = {self.calib.joints[s]["name"]: self.calib.to_rad(s, measured.get(s, self.calib.joints[s]["zero_deg"]))
                for s in SERVOS}
+        # Shown within the model's limits, so a gripper squeezing past closed doesn't overlap its fingers.
+        for name, (lo, hi) in self.limits.items():
+            if name in pos:
+                pos[name] = min(max(pos[name], lo), hi)
         for name, source, mult, offset in self.mimics:
             pos[name] = mult * pos.get(source, 0.0) + offset
         return pos, measured
@@ -443,11 +471,15 @@ def make_handler(node):
             c = node.calib
             if path in ("/api/servo", "/api/check"):
                 targets = {int(k): v for k, v in body["servos"].items()}
+                args = (body.get("ms"), False, body.get("speed_dps"), bool(body.get("interactive")))
                 if path == "/api/check" or body.get("dry_run"):
-                    targets, ms, message = node.plan(targets, body.get("ms"))
+                    targets, ms, message = node.plan(targets, *args)
                     return {"targets": targets, "ms": ms, "check": message, "dry_run": True}
-                return node.move(targets, body.get("ms"))
+                return node.move(targets, *args)
             if path == "/api/torque":
+                if not body["on"] and not body.get("force"):
+                    raise ValueError("Torque off is disabled for now: turning it back on has twice left the servos "
+                                     "unresponsive until a power cycle.")
                 return node.set_torque(bool(body["on"]))
             if path in ("/api/home", "/api/rest", "/api/hold"):
                 return getattr(node, path.split("/")[-1])()
