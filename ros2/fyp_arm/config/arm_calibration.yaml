@@ -11,3 +11,6 @@ joints:
   - {name: Rlink1_Joint, servo: 6, zero_deg: 0.0, direction: 1, scale: 0.58, min_deg: 0.0, max_deg: 180.0}
 # Yahboom's folded rest pose, servo 1 to 6
 rest_deg: [90.0, 150.0, 0.0, 0.0, 90.0, 30.0]
+# IMU test pose: upper arm up, elbow and wrist pitch bent 45 degrees forward,
+# so the gripper link is level and points away from the electronics board
+imu_deg: [90.0, 90.0, 45.0, 45.0, 90.0, 30.0]

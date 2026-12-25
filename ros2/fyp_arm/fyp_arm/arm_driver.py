@@ -45,6 +45,10 @@ CALIBRATION_HEADER = """\
 """
 
 
+# Upper arm up, elbow and wrist pitch bent 45 degrees forward: the gripper link is level.
+IMU_POSE_DEFAULT = [90.0, 90.0, 45.0, 45.0, 90.0, 30.0]
+
+
 class Calibration:
     def __init__(self, path):
         self.path = path
@@ -55,6 +59,7 @@ class Calibration:
             data = yaml.safe_load(f)
         self.joints = {j["servo"]: j for j in data["joints"]}
         self.rest = [float(v) for v in data["rest_deg"]]
+        self.imu_pose = [float(v) for v in data.get("imu_deg", IMU_POSE_DEFAULT)]
 
     def save(self):
         joints = [{k: self.joints[s][k] for k in ("name", "servo", "zero_deg", "direction", "scale", "min_deg", "max_deg")}
@@ -64,6 +69,9 @@ class Calibration:
             lines.append("  - {" + ", ".join(f"{k}: {v}" for k, v in j.items()) + "}\n")
         lines.append("# Yahboom's folded rest pose, servo 1 to 6\n")
         lines.append(f"rest_deg: {self.rest}\n")
+        lines.append("# IMU test pose: upper arm up, elbow and wrist pitch bent 45 degrees forward,\n")
+        lines.append("# so the gripper link is level and points away from the electronics board\n")
+        lines.append(f"imu_deg: {self.imu_pose}\n")
         with open(self.path, "w") as f:
             f.writelines(lines)
 
@@ -218,6 +226,10 @@ class ArmDriver(Node):
     def rest(self):
         self.move(dict(zip(SERVOS, self.calib.rest)), named=True)
         return "Moving to the rest pose"
+
+    def imu(self):
+        self.move(dict(zip(SERVOS, self.calib.imu_pose)), named=True)
+        return "Moving to the IMU test pose"
 
     def hold_targets(self, here):
         """Targets that keep the arm where it is. A servo resting just outside its range is brought back
@@ -421,7 +433,7 @@ class ArmDriver(Node):
             "unsaved": self.unsaved, "speed_dps": self.speed, "safety": safety,
             "servos": [{"servo": s, "role": ROLES[s], **self.calib.joints[s],
                         "deg": measured.get(s), "target": target.get(s)} for s in SERVOS],
-            "joints": pos, "rest_deg": self.calib.rest,
+            "joints": pos, "rest_deg": self.calib.rest, "imu_deg": self.calib.imu_pose,
         }
 
     def destroy_node(self):
@@ -481,7 +493,7 @@ def make_handler(node):
                     raise ValueError("Torque off is disabled for now: turning it back on has twice left the servos "
                                      "unresponsive until a power cycle.")
                 return node.set_torque(bool(body["on"]))
-            if path in ("/api/home", "/api/rest", "/api/hold"):
+            if path in ("/api/home", "/api/rest", "/api/imu", "/api/hold"):
                 return getattr(node, path.split("/")[-1])()
             if path == "/api/calibration":
                 j = c.joints[int(body["servo"])]
