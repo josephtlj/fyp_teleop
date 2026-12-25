@@ -42,6 +42,7 @@ Start, check and stop both halves:
 tools/imu_bridge.sh start    # boards connect within about a minute
 tools/imu_bridge.sh status
 tools/imu_bridge.sh stop     # disconnects the boards cleanly
+tools/imu_bridge.sh start --send mag,off --send gyrocal   # commands sent to each board when it connects
 ```
 
 Watch the data (in the container, with `ROS_DOMAIN_ID=62`):

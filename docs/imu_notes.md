@@ -29,6 +29,11 @@ BLE commands (one per line. The board's RX characteristic takes at most 20 bytes
 | `filter,<name>` | Stream from `madgwick`, `mahony`, `kalman`, `madgwick_b` or `madgwick_c` |
 | `beta,<name>,<value>` | Set β of a Madgwick instance |
 | `compare[,a,b,c]` | Toggle compare mode: roll/pitch/yaw of three filters in tenths of a degree, 25 Hz |
+| `mag,off` / `mag,on` | Stop or start using the magnetometer in Madgwick and Mahony (off: heading from the gyro alone). Resets to on at power up. Replies `mag,off` or `mag,on` |
+| `mag?` | Reply `mag,on` or `mag,off` |
+| `gyrocal` | Measure the gyro offset again over 10 s while streaming. Hold the board still. Replies `gyrocal,x,y,z,sd` (deg/s), or `gyrocal,moved,sd` and keeps the old offset if the readings varied by more than 0.5 deg/s |
+
+If a board ignores the upload (the 1200 baud reset fails), double press its reset button to enter the bootloader (the FTHR840BOOT drive appears) and upload again.
 
 Build and flash (on the Mac). `LC_ALL` must be UTF-8 or Adafruit's packaging tool fails:
 

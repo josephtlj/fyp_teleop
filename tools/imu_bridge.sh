@@ -3,7 +3,8 @@
 #   host/imu_ble_bridge.py on the host (BLE -> UDP) and the fyp_imu_bridge node in the container
 #   (UDP -> ROS2 topics). Logs go to ~/fyp_data/imu_ble_bridge.log and /tmp/imu_bridge.log in
 #   the container.
-# Usage (on the Pi): tools/imu_bridge.sh start|stop|status
+# Usage (on the Pi): tools/imu_bridge.sh start [bridge options]|stop|status
+#   for example: tools/imu_bridge.sh start --send mag,off   (boards run without the magnetometer)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +28,7 @@ case "${1:-}" in
     else
       mkdir -p "$HOME/fyp_data"
       cd "$REPO/host"
-      setsid nohup $HOST_CMD > "$HOME/fyp_data/imu_ble_bridge.log" 2>&1 < /dev/null &
+      setsid nohup $HOST_CMD "${@:2}" > "$HOME/fyp_data/imu_ble_bridge.log" 2>&1 < /dev/null &
       echo "BLE bridge started, boards connect within about a minute"
     fi
     ;;

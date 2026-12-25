@@ -14,6 +14,14 @@
 //   cal,ox,oy,oz,sx,sy,sz   store magnetometer calibration: corrected = (raw - o) * s
 //   cal?                    reply with the stored calibration
 //   bat?                    reply with bat,<millivolts>
+//   mag,off / mag,on        stop or start using the magnetometer in the Madgwick and Mahony filters
+//                           (off: gyro and accelerometer only, so heading comes from the gyro alone).
+//                           The Kalman filter always uses it. Resets to on at power up.
+//   mag?                    reply with mag,on or mag,off
+//   gyrocal                 measure the gyro offset again over GYROCAL_S seconds while streaming continues.
+//                           The board must be held still: it replies gyrocal,<x>,<y>,<z>,<sd> (offset and
+//                           the largest standard deviation of the three axes, deg/s) when done, or
+//                           gyrocal,moved,<sd> and keeps the old offset if the readings varied too much
 // The NeoPixel glows red while the battery is low (below BAT_LOW_MV, cleared above BAT_OK_MV).
 //   filter,<name>           stream from madgwick, mahony, kalman, madgwick_b or madgwick_c
 //   beta,<name>,<value>     set beta of one of the Madgwick filters
@@ -40,6 +48,8 @@ const float FILTER_HZ = 100.0f;  // fusion update rate
 const float SEND_HZ = 50.0f;     // BLE send rate
 const float COMPARE_HZ = 25.0f;  // BLE send rate in compare mode (lines are longer)
 const int GYRO_BIAS_SAMPLES = 200;
+const float GYROCAL_S = 10.0f;        // length of a gyrocal measurement
+const float GYROCAL_MAX_SD = 0.5f;  // deg/s: readings varying more than this mean the board moved
 const uint32_t BAT_CHECK_MS = 5000;
 const int BAT_LOW_MV = 3500;  // about 10-15% left on a LiPo
 const int BAT_OK_MV = 3600;   // hysteresis so the warning doesn't flicker
@@ -69,6 +79,9 @@ float magOffset[3] = {0, 0, 0};
 float magScale[3] = {1, 1, 1};
 bool rawMode = false;
 bool compareMode = false;
+bool useMag = true;
+int gyroCalLeft = 0;  // samples still to take for a running gyrocal
+double gyroCalSum[3], gyroCalSumSq[3];
 bool batteryLow = false;
 int active = 0;  // index into filters
 uint32_t updateMicros = 0;  // time taken by the last sensor read + all filter updates
@@ -165,6 +178,16 @@ void handleCommand(char *cmd) {
     char line[24];
     int n = snprintf(line, sizeof(line), "bat,%d\n", readBatteryMv());
     bleuart.write((uint8_t *)line, n);
+  } else if (strcmp(cmd, "mag,off") == 0 || strcmp(cmd, "mag,on") == 0 || strcmp(cmd, "mag?") == 0) {
+    if (cmd[3] == ',') useMag = strcmp(cmd + 4, "on") == 0;
+    const char *reply = useMag ? "mag,on\n" : "mag,off\n";
+    bleuart.write((const uint8_t *)reply, strlen(reply));
+  } else if (strcmp(cmd, "gyrocal") == 0) {
+    gyroCalLeft = (int)(GYROCAL_S * FILTER_HZ);
+    for (int i = 0; i < 3; i++) {
+      gyroCalSum[i] = 0;
+      gyroCalSumSq[i] = 0;
+    }
   } else if (strcmp(cmd, "cal?") == 0) {
     replyMagCal();
   } else if (strncmp(cmd, "cal,", 4) == 0) {
@@ -320,16 +343,45 @@ void loop() {
   float my = (m.magnetic.y - magOffset[1]) * magScale[1];
   float mz = (m.magnetic.z - magOffset[2]) * magScale[2];
   // Adafruit AHRS takes gyro in deg/s, accel in g (the Kalman filter needs g) and mag in uT.
+  // Madgwick and Mahony fall back to gyro and accelerometer only when all three mag values are 0.
   for (int i = 0; i < NUM_FILTERS; i++) {
+    bool magOn = useMag || filters[i] == &kalman;
     filters[i]->update((g.gyro.x - gyroBias[0]) * SENSORS_RADS_TO_DPS,
                        (g.gyro.y - gyroBias[1]) * SENSORS_RADS_TO_DPS,
                        (g.gyro.z - gyroBias[2]) * SENSORS_RADS_TO_DPS,
                        a.acceleration.x / SENSORS_GRAVITY_STANDARD,
                        a.acceleration.y / SENSORS_GRAVITY_STANDARD,
                        a.acceleration.z / SENSORS_GRAVITY_STANDARD,
-                       mx, my, mz);
+                       magOn ? mx : 0.0f, magOn ? my : 0.0f, magOn ? mz : 0.0f);
   }
   updateMicros = micros() - start;
+
+  if (gyroCalLeft > 0) {
+    float raw[3] = {g.gyro.x, g.gyro.y, g.gyro.z};
+    for (int i = 0; i < 3; i++) {
+      gyroCalSum[i] += raw[i];
+      gyroCalSumSq[i] += (double)raw[i] * raw[i];
+    }
+    if (--gyroCalLeft == 0) {
+      int samples = (int)(GYROCAL_S * FILTER_HZ);
+      float sd = 0;
+      for (int i = 0; i < 3; i++) {
+        double mean = gyroCalSum[i] / samples;
+        double var = gyroCalSumSq[i] / samples - mean * mean;
+        sd = max(sd, (float)(sqrt(var > 0 ? var : 0) * SENSORS_RADS_TO_DPS));
+      }
+      char reply[80];
+      int len;
+      if (sd > GYROCAL_MAX_SD) {
+        len = snprintf(reply, sizeof(reply), "gyrocal,moved,%.3f\n", sd);
+      } else {
+        for (int i = 0; i < 3; i++) gyroBias[i] = gyroCalSum[i] / samples;
+        len = snprintf(reply, sizeof(reply), "gyrocal,%.4f,%.4f,%.4f,%.3f\n", gyroBias[0] * SENSORS_RADS_TO_DPS,
+                       gyroBias[1] * SENSORS_RADS_TO_DPS, gyroBias[2] * SENSORS_RADS_TO_DPS, sd);
+      }
+      if (Bluefruit.connected()) bleuart.write((uint8_t *)reply, len);
+    }
+  }
 
   tick++;
   char line[96];

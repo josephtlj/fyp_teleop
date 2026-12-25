@@ -52,6 +52,14 @@ class Board:
         parts = line.split(",")
         if parts[0] == "bat" and len(parts) == 2:
             self.battery_mv = int(parts[1])
+        elif parts[0] == "mag" and len(parts) == 2:
+            log.info(f"{self.name}: magnetometer {parts[1]}")
+        elif parts[0] == "gyrocal" and len(parts) == 5:
+            log.info(f"{self.name}: gyro offset {parts[1]}, {parts[2]}, {parts[3]} deg/s "
+                     f"(readings varied by {parts[4]} deg/s)")
+        elif parts[0] == "gyrocal" and len(parts) == 3:
+            log.info(f"{self.name}: gyro recalibration refused, the board moved "
+                     f"(readings varied by {parts[2]} deg/s)")
         elif len(parts) == 5:
             seq = int(parts[0])
             # A board restart resets seq to 0, which is not a loss.
@@ -83,7 +91,7 @@ class Link:
             self.loop.call_soon_threadsafe(self.dropped.set)
 
 
-async def run_board(board, connect_lock, stopping):
+async def run_board(board, connect_lock, stopping, commands):
     loop = asyncio.get_running_loop()
     while not stopping.is_set():
         link = Link(loop)
@@ -102,6 +110,9 @@ async def run_board(board, connect_lock, stopping):
             await client.start_notify(NUS_TX, line_splitter(board.on_line))
             board.connected = True
             log.info(f"{board.name} connected")
+            for command in commands:
+                await client.write_gatt_char(NUS_RX, (command + "\n").encode())
+                log.info(f"{board.name}: sent {command}")
             next_battery = 0.0
             while not dropped.is_set() and not stopping.is_set() and client.is_connected:
                 if time.time() - board.last_rx > SILENCE_LIMIT_S:
@@ -154,7 +165,7 @@ async def main(args):
     asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stop)
     log.info(f"Sending to udp://{addr[0]}:{addr[1]}")
     status_task = asyncio.create_task(report_status(boards, stopping))
-    board_tasks = [asyncio.create_task(run_board(b, connect_lock, stopping)) for b in boards]
+    board_tasks = [asyncio.create_task(run_board(b, connect_lock, stopping, args.send)) for b in boards]
     await stopping.wait()
     # A board in the middle of a slow connect attempt is cancelled rather than waited for.
     _, pending = await asyncio.wait(board_tasks, timeout=STOP_TIMEOUT_S)
@@ -168,5 +179,7 @@ if __name__ == "__main__":
     logging.basicConfig(format="%(asctime)s %(message)s", level=logging.INFO)
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=9870)
+    p.add_argument("--send", action="append", default=[], metavar="COMMAND",
+                   help="command to send each board whenever it connects, for example mag,off")
     p.add_argument("names", nargs="*", default=["FYP-IMU-1", "FYP-IMU-2", "FYP-IMU-3"])
     asyncio.run(main(p.parse_args()))
