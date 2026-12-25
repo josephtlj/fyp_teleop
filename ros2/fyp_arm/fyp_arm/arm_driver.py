@@ -228,7 +228,8 @@ class ArmDriver(Node):
         return "Moving to the rest pose"
 
     def imu(self):
-        self.move(dict(zip(SERVOS, self.calib.imu_pose)), named=True)
+        # The gripper is left as it is: a board may be strapped to it.
+        self.move(dict(zip(ARM_SERVOS, self.calib.imu_pose)), named=True)
         return "Moving to the IMU test pose"
 
     def hold_targets(self, here):

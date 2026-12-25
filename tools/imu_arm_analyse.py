@@ -52,6 +52,21 @@ def total_angle(r):
     return math.degrees(2 * math.acos(min(1.0, abs(r[0]))))
 
 
+def tilt_and_heading(ref, q):
+    """How far the board tilted relative to gravity, and how far its heading (the board's x axis
+    projected on the horizontal) turned, from ref to q, in degrees. Tilt is corrected by gravity,
+    heading only by the magnetometer, so the two show where an error comes from."""
+    def down(q):
+        return qmul(qmul(qconj(q), (0, 0, 0, 1)), q)[1:]
+
+    def heading(q):
+        v = qmul(qmul(q, (0, 1, 0, 0)), qconj(q))[1:]
+        return math.degrees(math.atan2(v[1], v[0]))
+    a, b = down(ref), down(q)
+    tilt = math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b))))))
+    return tilt, (heading(q) - heading(ref) + 180) % 360 - 180
+
+
 def load(run):
     def rows(name):
         with open(os.path.join(run, name)) as f:
@@ -109,7 +124,7 @@ def analyse_joint(name, servo, imu, servos, events):
     sign = 1 if (plus[2] - ref[2]) * angle_about(rp, axis) >= 0 else -1
 
     print(f"\n{name} (servo {servo})")
-    print("  static holds        servo turned   board turned   error   off-axis")
+    print("  static holds        servo turned   board turned   error   off-axis   tilt   heading")
     static_err = []
     for off, q, s, _ in holds:
         r = relative(ref[1], q)
@@ -119,7 +134,9 @@ def analyse_joint(name, servo, imu, servos, events):
         err = board - servo_d
         if q is not ref[1]:
             static_err.append(err)
-        print(f"    offset {off:+4d}       {servo_d:+7.2f}        {board:+7.2f}      {err:+6.2f}   {off_axis:5.2f}")
+        tilt, head = tilt_and_heading(ref[1], q)
+        print(f"    offset {off:+4d}       {servo_d:+7.2f}        {board:+7.2f}      {err:+6.2f}   {off_axis:5.2f}"
+              f"    {tilt:5.2f}  {head:+6.2f}")
     drift = total_angle(relative(zero_holds[0][1], zero_holds[-1][1]))
     print(f"  static: RMS error {rms(static_err):.2f} deg, worst {max(abs(e) for e in static_err):.2f} deg")
     print(f"  return to start angle: board differs by {drift:.2f} deg over "
