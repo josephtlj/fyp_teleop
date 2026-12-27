@@ -11,6 +11,8 @@ driver's safety checks. The gripper is never commanded.
 Each joint starts from the IMU test pose and does:
   static: steps of 15 degrees out to +30 and -30, holding 3 s at each
   sweep:  0 to +30 to -30 to 0, twice, at 15, 30 and 45 degrees per second
+Each joint stays at least LIMIT_MARGIN degrees inside its limits, so a joint near the end of its
+range (like the elbow at 0 in the folded pose) is only tested in the direction it can move.
 """
 import argparse
 import csv
@@ -29,6 +31,8 @@ HOLD_S = 3.0
 SWEEP_SPEEDS = [15, 30, 45]
 SWEEP_PATH = [15, 30, 15, 0, -15, -30, -15, 0]
 SWEEP_CYCLES = 2
+REACH = 30
+LIMIT_MARGIN = 5
 
 
 def call(path, body=None):
@@ -43,16 +47,34 @@ def call(path, body=None):
         return json.loads(e.read() or b"{}")
 
 
-def build_plan(pose):
+def reach(zero, limits):
+    """How far the joint can go below and above zero, at most REACH and LIMIT_MARGIN inside its limits."""
+    lo = max(-REACH, limits[0] + LIMIT_MARGIN - zero)
+    hi = min(REACH, limits[1] - LIMIT_MARGIN - zero)
+    return min(lo, 0), max(hi, 0)
+
+
+def offsets(path, lo, hi):
+    """path with each offset limited to lo..hi, dropping repeats that would not move the joint."""
+    out = []
+    for off in path:
+        off = max(lo, min(hi, off))
+        if not out or off != out[-1]:
+            out.append(off)
+    return out
+
+
+def build_plan(pose, limits):
     """[(servo, phase, offset, target, speed)] in order."""
     steps = []
     for servo, name in JOINTS.items():
         zero = pose[servo - 1]
-        for off in STATIC_OFFSETS:
+        lo, hi = reach(zero, limits[servo])
+        for off in offsets(STATIC_OFFSETS, lo, hi):
             steps.append((servo, "static", off, zero + off, STATIC_SPEED))
         for speed in SWEEP_SPEEDS:
             for _ in range(SWEEP_CYCLES):
-                for off in SWEEP_PATH:
+                for off in offsets(SWEEP_PATH, lo, hi):
                     steps.append((servo, f"sweep{speed}", off, zero + off, speed))
     return steps
 
@@ -104,7 +126,8 @@ def main():
     state = call("/api/state")
     pose = state["imu_deg"]
     only = {int(j) for j in args.joints.split(",")}
-    plan = [s for s in build_plan(pose) if s[0] in only]
+    limits = {s["servo"]: (s["min_deg"], s["max_deg"]) for s in state["servos"]}
+    plan = [s for s in build_plan(pose, limits) if s[0] in only]
     if args.plan:
         print(json.dumps({"imu_pose": pose, "steps": plan}))
         return

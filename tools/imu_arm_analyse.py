@@ -3,7 +3,7 @@
 
   python3 tools/imu_arm_analyse.py RUN_DIR [RUN_DIR ...]
 
-For each joint it finds the axis the board turned around (from the +30 and -30 degree holds), then
+For each joint it finds the axis the board turned around (from the hold furthest from the start), then
 measures how far the board turned about that axis against how far the servo turned:
   static: the error at each 3 s hold, relative to the hold at the start angle
   sweep:  the error while moving at each speed, and the lag that best lines the two up
@@ -117,7 +117,7 @@ def analyse_joint(name, servo, imu, servos, events):
             holds.append((int(e["offset_deg"]), q, s, start))
     zero_holds = [h for h in holds if h[0] == 0]
     ref = zero_holds[0]
-    plus = next(h for h in holds if h[0] == 30)
+    plus = max(holds, key=lambda h: abs(h[0]))
     rp = relative(ref[1], plus[1])
     n = math.sqrt(sum(a * a for a in rp[1:]))
     axis = tuple(a / n for a in rp[1:])
@@ -137,10 +137,13 @@ def analyse_joint(name, servo, imu, servos, events):
         tilt, head = tilt_and_heading(ref[1], q)
         print(f"    offset {off:+4d}       {servo_d:+7.2f}        {board:+7.2f}      {err:+6.2f}   {off_axis:5.2f}"
               f"    {tilt:5.2f}  {head:+6.2f}")
-    drift = total_angle(relative(zero_holds[0][1], zero_holds[-1][1]))
+    drift = total_angle(relative(zero_holds[0][1], zero_holds[-1][1])) if len(zero_holds) > 1 else float("nan")
     print(f"  static: RMS error {rms(static_err):.2f} deg, worst {max(abs(e) for e in static_err):.2f} deg")
-    print(f"  return to start angle: board differs by {drift:.2f} deg over "
-          f"{zero_holds[-1][3] - zero_holds[0][3]:.0f} s")
+    if len(zero_holds) > 1:
+        print(f"  return to start angle: board differs by {drift:.2f} deg over "
+              f"{zero_holds[-1][3] - zero_holds[0][3]:.0f} s")
+    else:
+        print("  return to start angle: not measured (the joint only moves one way from the start)")
 
     results = {"static_rms": rms(static_err), "static_max": max(abs(e) for e in static_err), "drift": drift}
     phases = sorted({e["phase"] for e in events if e["phase"].startswith("sweep")}, key=lambda p: int(p[5:]))

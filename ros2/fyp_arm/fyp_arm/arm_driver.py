@@ -45,8 +45,9 @@ CALIBRATION_HEADER = """\
 """
 
 
-# Upper arm up, elbow and wrist pitch bent 45 degrees forward: the gripper link is level.
-IMU_POSE_DEFAULT = [90.0, 90.0, 45.0, 45.0, 90.0, 30.0]
+# Folded like the rest pose, with the wrist pitch levelling the gripper link. The gripper is
+# closed (150) so a board can be tied to it.
+IMU_POSE_DEFAULT = [90.0, 150.0, 0.0, 30.0, 90.0, 150.0]
 
 
 class Calibration:
@@ -69,8 +70,8 @@ class Calibration:
             lines.append("  - {" + ", ".join(f"{k}: {v}" for k, v in j.items()) + "}\n")
         lines.append("# Yahboom's folded rest pose, servo 1 to 6\n")
         lines.append(f"rest_deg: {self.rest}\n")
-        lines.append("# IMU test pose: upper arm up, elbow and wrist pitch bent 45 degrees forward,\n")
-        lines.append("# so the gripper link is level and points away from the electronics board\n")
+        lines.append("# IMU test pose: folded like the rest pose, with the wrist pitch levelling the gripper link\n")
+        lines.append("# so it points away from the electronics board. Gripper closed.\n")
         lines.append(f"imu_deg: {self.imu_pose}\n")
         with open(self.path, "w") as f:
             f.writelines(lines)
@@ -228,8 +229,7 @@ class ArmDriver(Node):
         return "Moving to the rest pose"
 
     def imu(self):
-        # The gripper is left as it is: a board may be strapped to it.
-        self.move(dict(zip(ARM_SERVOS, self.calib.imu_pose)), named=True)
+        self.move(dict(zip(SERVOS, self.calib.imu_pose)), named=True)
         return "Moving to the IMU test pose"
 
     def hold_targets(self, here):
