@@ -31,7 +31,10 @@ def main():
         imu_w.writerow([f"{time.time():.3f}", q.w, q.x, q.y, q.z])
 
     def on_servos(m):
-        servo_w.writerow([f"{time.time():.3f}"] + [f"{p:.2f}" for p in m.position])
+        # Match angles to servos by name, not by position in the message.
+        deg = dict(zip(m.name, m.position))
+        servo_w.writerow([f"{time.time():.3f}"] + [f"{deg[f'servo{i}']:.2f}" if f"servo{i}" in deg else ""
+                                                    for i in range(1, 7)])
 
     rclpy.init()
     node = rclpy.create_node("imu_arm_record")

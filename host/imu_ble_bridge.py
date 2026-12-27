@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import signal
 import socket
 import time
@@ -21,6 +22,8 @@ from ble_common import NUS_RX, NUS_TX, connect, drop_stale_connections, line_spl
 
 STATUS_PERIOD_S = 1.0
 BATTERY_PERIOD_S = 30.0
+TEMP_PERIOD_S = 2.0
+TEMP_LOG = os.path.expanduser("~/fyp_data/imu_temp.csv")
 RECONNECT_DELAY_S = 2.0
 SILENCE_LIMIT_S = 3.0  # a connected board that sends nothing for this long counts as dropped
 WATCH_PERIOD_S = 0.5
@@ -37,6 +40,7 @@ class Board:
         self.addr = addr
         self.connected = False
         self.battery_mv = None
+        self.temp_c = None
         self.last_seq = None
         self.last_rx = 0.0
         self.lost = 0
@@ -52,6 +56,13 @@ class Board:
         parts = line.split(",")
         if parts[0] == "bat" and len(parts) == 2:
             self.battery_mv = int(parts[1])
+        elif parts[0] == "temp" and len(parts) == 2:
+            self.temp_c = float(parts[1])
+            new = not os.path.exists(TEMP_LOG)
+            with open(TEMP_LOG, "a") as f:
+                if new:
+                    f.write("t,board,temp_c\n")
+                f.write(f"{t:.3f},{self.id},{self.temp_c:.2f}\n")
         elif parts[0] == "mag" and len(parts) == 2:
             log.info(f"{self.name}: magnetometer {parts[1]}")
         elif parts[0] == "gyrocal" and len(parts) == 5:
@@ -72,7 +83,7 @@ class Board:
 
     def send_status(self):
         self.send({"type": "status", "board": self.id, "connected": self.connected,
-                   "battery_mv": self.battery_mv, "lost": self.lost, "received": self.received})
+                   "battery_mv": self.battery_mv, "temp_c": self.temp_c, "lost": self.lost, "received": self.received})
 
 
 class Link:
@@ -113,7 +124,7 @@ async def run_board(board, connect_lock, stopping, commands):
             for command in commands:
                 await client.write_gatt_char(NUS_RX, (command + "\n").encode())
                 log.info(f"{board.name}: sent {command}")
-            next_battery = 0.0
+            next_battery = next_temp = 0.0
             while not dropped.is_set() and not stopping.is_set() and client.is_connected:
                 if time.time() - board.last_rx > SILENCE_LIMIT_S:
                     log.info(f"{board.name}: no data for {SILENCE_LIMIT_S:.0f}s")
@@ -121,6 +132,9 @@ async def run_board(board, connect_lock, stopping, commands):
                 if time.time() >= next_battery:
                     await client.write_gatt_char(NUS_RX, b"bat?\n")
                     next_battery = time.time() + BATTERY_PERIOD_S
+                if time.time() >= next_temp:
+                    await client.write_gatt_char(NUS_RX, b"temp?\n")
+                    next_temp = time.time() + TEMP_PERIOD_S
                 try:
                     await asyncio.wait_for(dropped.wait(), WATCH_PERIOD_S)
                 except asyncio.TimeoutError:

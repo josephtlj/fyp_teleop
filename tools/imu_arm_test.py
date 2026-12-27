@@ -11,12 +11,16 @@ driver's safety checks. The gripper is never commanded.
 Each joint starts from the IMU test pose and does:
   static: steps of 15 degrees out to +30 and -30, holding 3 s at each
   sweep:  0 to +30 to -30 to 0, twice, at 15, 30 and 45 degrees per second
+With --smooth, moves are streamed as small steps STREAM_HZ times a second, so the joint turns at a
+steady speed instead of starting and stopping every 15 degrees. This is still experimental: at 30
+deg/s and above the driver's position readings fall behind (docs/arm.md, Known issues).
 Each joint stays at least LIMIT_MARGIN degrees inside its limits, so a joint near the end of its
 range (like the elbow at 0 in the folded pose) is only tested in the direction it can move.
 """
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 import time
@@ -32,6 +36,7 @@ SWEEP_SPEEDS = [15, 30, 45]
 SWEEP_PATH = [15, 30, 15, 0, -15, -30, -15, 0]
 SWEEP_CYCLES = 2
 REACH = 30
+STREAM_HZ = 20
 LIMIT_MARGIN = 5
 
 
@@ -90,10 +95,25 @@ def measured(servo):
     return s["servos"][servo - 1]["deg"]
 
 
-def move(servo, target, speed):
-    r = call("/api/servo", {"servos": {str(servo): target}, "speed_dps": speed})
+def move(servo, target, speed=None):
+    body = {"servos": {str(servo): target}}
+    if speed is not None:
+        body["speed_dps"] = speed
+    r = call("/api/servo", body)
     if not r.get("ok", True) or "error" in r:
         raise Aborted(r.get("message", r))
+
+
+def stream(servo, start, target, speed):
+    """Moves servo from start to target at speed, as small steps sent STREAM_HZ times a second.
+    The spacing of the steps sets the speed. Giving each step a speed as well would make the driver
+    time it from the last measured angle, which trails the arm, so the joint would fall behind."""
+    steps = max(1, math.ceil(abs(target - start) / speed * STREAM_HZ))
+    due = time.time()
+    for i in range(1, steps + 1):
+        move(servo, start + (target - start) * i / steps)
+        due += 1 / STREAM_HZ
+        time.sleep(max(0.0, due - time.time()))
 
 
 def wait_arrival(servo, target, timeout):
@@ -121,6 +141,7 @@ def main():
     ap.add_argument("--plan", action="store_true", help="print the targets and exit without moving")
     ap.add_argument("--out", help="folder for events.csv")
     ap.add_argument("--joints", default="1,2,3,4,5", help="servos to test, for example 3,4")
+    ap.add_argument("--smooth", action="store_true", help="stream moves as small steps (experimental)")
     args = ap.parse_args()
 
     state = call("/api/state")
@@ -145,23 +166,31 @@ def main():
         log.flush()
 
     try:
-        last_phase = None
+        last_phase, last_servo, commanded = None, None, None
         for servo, phase, off, target, speed in plan:
             if phase != last_phase and last_phase is not None:
                 time.sleep(1.0)
-            last_phase = phase
+            if servo != last_servo:
+                commanded = pose[servo - 1]
+            last_phase, last_servo = phase, servo
+            event(servo, phase, "start", off, target, speed)
             current = measured(servo)
-            move(servo, target, speed)
+            if args.smooth:
+                stream(servo, commanded, target, speed)
+            else:
+                move(servo, target, speed)
+            commanded = target
             event(servo, phase, "command", off, target, speed)
+            if phase != "static" and not args.smooth:
+                time.sleep(abs(target - current) / speed)
             if phase == "static":
-                if not wait_arrival(servo, target, abs(target - current) / speed + 3):
+                wait = 3 if args.smooth else abs(target - current) / speed + 3
+                if not wait_arrival(servo, target, wait):
                     raise Aborted(f"{JOINTS[servo]} did not reach {target:.1f}")
                 time.sleep(0.5)
                 event(servo, phase, "hold_start", off, target, speed)
                 time.sleep(HOLD_S)
                 event(servo, phase, "hold_end", off, target, speed)
-            else:
-                time.sleep(abs(target - current) / speed)
         print("Test finished")
     except (Aborted, KeyboardInterrupt) as e:
         call("/api/hold", {})

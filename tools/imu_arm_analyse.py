@@ -72,7 +72,8 @@ def load(run):
         with open(os.path.join(run, name)) as f:
             return list(csv.DictReader(f))
     imu = [(float(r["t"]), (float(r["qw"]), float(r["qx"]), float(r["qy"]), float(r["qz"]))) for r in rows("imu.csv")]
-    servos = [(float(r["t"]), [float(r[f"servo{i}"]) for i in range(1, 7)]) for r in rows("servos.csv")]
+    servos = [(float(r["t"]), [float(r[f"servo{i}"]) for i in range(1, 7)]) for r in rows("servos.csv")
+              if all(r[f"servo{i}"] for i in range(1, 7))]
     return imu, servos, rows("events.csv")
 
 
@@ -114,7 +115,7 @@ def analyse_joint(name, servo, imu, servos, events):
             end = float(e["t"])
             q = qmean(window(imu, start, end))
             s = sum(v[servo - 1] for v in window(servos, start, end)) / max(1, len(window(servos, start, end)))
-            holds.append((int(e["offset_deg"]), q, s, start))
+            holds.append((int(float(e["offset_deg"])), q, s, start))
     zero_holds = [h for h in holds if h[0] == 0]
     ref = zero_holds[0]
     plus = max(holds, key=lambda h: abs(h[0]))

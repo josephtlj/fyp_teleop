@@ -18,6 +18,7 @@
 //                           (off: gyro and accelerometer only, so heading comes from the gyro alone).
 //                           The Kalman filter always uses it. Resets to on at power up.
 //   mag?                    reply with mag,on or mag,off
+//   temp?                   reply with temp,<degrees C> from the accelerometer and gyro chip (smoothed)
 //   gyrocal                 measure the gyro offset again over GYROCAL_S seconds while streaming continues.
 //                           The board must be held still: it replies gyrocal,<x>,<y>,<z>,<sd> (offset and
 //                           the largest standard deviation of the three axes, deg/s) when done, or
@@ -80,6 +81,8 @@ float magScale[3] = {1, 1, 1};
 bool rawMode = false;
 bool compareMode = false;
 bool useMag = true;
+float tempC = 0;       // chip temperature, smoothed over about 0.5 s
+bool tempStarted = false;
 int gyroCalLeft = 0;  // samples still to take for a running gyrocal
 double gyroCalSum[3], gyroCalSumSq[3];
 bool batteryLow = false;
@@ -182,6 +185,10 @@ void handleCommand(char *cmd) {
     if (cmd[3] == ',') useMag = strcmp(cmd + 4, "on") == 0;
     const char *reply = useMag ? "mag,on\n" : "mag,off\n";
     bleuart.write((const uint8_t *)reply, strlen(reply));
+  } else if (strcmp(cmd, "temp?") == 0) {
+    char line[24];
+    int n = snprintf(line, sizeof(line), "temp,%.2f\n", tempC);
+    bleuart.write((uint8_t *)line, n);
   } else if (strcmp(cmd, "gyrocal") == 0) {
     gyroCalLeft = (int)(GYROCAL_S * FILTER_HZ);
     for (int i = 0; i < 3; i++) {
@@ -355,6 +362,9 @@ void loop() {
                        magOn ? mx : 0.0f, magOn ? my : 0.0f, magOn ? mz : 0.0f);
   }
   updateMicros = micros() - start;
+  // A flag, not NAN, marks the first sample: isnan() never matched in this build.
+  tempC = tempStarted ? tempC + 0.02f * (t.temperature - tempC) : t.temperature;
+  tempStarted = true;
 
   if (gyroCalLeft > 0) {
     float raw[3] = {g.gyro.x, g.gyro.y, g.gyro.z};

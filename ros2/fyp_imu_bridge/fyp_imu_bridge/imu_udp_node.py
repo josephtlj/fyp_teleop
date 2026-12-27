@@ -142,6 +142,7 @@ class ImuUdpNode(Node):
                     KeyValue(key="rate_hz", value=f"{rate:.1f}"),
                     KeyValue(key="bridge_latency_ms", value=f"{latency_ms:.2f}"),
                     KeyValue(key="battery_mv", value=str(bridge.get("battery_mv"))),
+                    KeyValue(key="temp_c", value=str(bridge.get("temp_c"))),
                     KeyValue(key="lost", value=str(bridge.get("lost"))),
                     KeyValue(key="received", value=str(bridge.get("received"))),
                 ]

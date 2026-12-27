@@ -96,3 +96,10 @@ wrist roll and gripper turn the same way as the model.
 | Arm_Lib rounds to whole degrees and returns None just outside 0 to 180 | The driver keeps raw resolution (about 0.08 deg), so servo 3 resting at -1 deg still reads |
 | Separate commands to several servos sent back to back can be dropped (Zero pose moved only some joints) | A move of two to five servos is sent as one command for all six, the others at their current target |
 | The earlier "write after read is dropped" problem with Arm_Lib also involved Yahboom's app using the bus at the same time | Only the driver uses the bus now |
+
+## Known issues
+
+| Issue | Seen | Status |
+|---|---|---|
+| Streaming small steps (`tools/imu_arm_test.py --smooth`, 20 commands a second) makes the measured angle of the moving servo update rarely, with gaps up to 0.85 s. The jump guard, the stall stop and Hold then work from an old angle | 2026-12-28, base sweep at 30 deg/s blocked by the jump guard | Open. 15 deg/s streams smoothly |
+| Hold uses the last measured angle, so after a stale reading it moved the base back about 20 degrees in 0.3 s | Same run | Open. Hold should use the commanded target when the reading is old |

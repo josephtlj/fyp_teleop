@@ -397,8 +397,10 @@ class ArmDriver(Node):
         self.joint_pub.publish(js)
         sv = JointState()
         sv.header.stamp = stamp
-        sv.name = [f"servo{s}" for s in measured]
-        sv.position = list(measured.values())
+        # Always servo 1 to 6 in order: a servo whose first read failed must not end up last.
+        order = sorted(measured)
+        sv.name = [f"servo{s}" for s in order]
+        sv.position = [measured[s] for s in order]
         self.servo_pub.publish(sv)
 
     def report_status(self):
