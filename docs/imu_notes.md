@@ -31,6 +31,8 @@ BLE commands (one per line. The board's RX characteristic takes at most 20 bytes
 | `compare[,a,b,c]` | Toggle compare mode: roll/pitch/yaw of three filters in tenths of a degree, 25 Hz |
 | `mag,off` / `mag,on` | Stop or start using the magnetometer in Madgwick and Mahony (off: heading from the gyro alone). Resets to on at power up. Replies `mag,off` or `mag,on` |
 | `mag?` | Reply `mag,on` or `mag,off` |
+| `kick,<deg>` | Tilt the Madgwick filters' estimate by this angle about the board's x axis (the board does not move), to measure recovery. Replies `kick,done` |
+| `temp?` | Reply `temp,<°C>` from the accelerometer and gyro chip, smoothed over about 0.5 s |
 | `gyrocal` | Measure the gyro offset again over 10 s while streaming. Hold the board still. Replies `gyrocal,x,y,z,sd` (deg/s), or `gyrocal,moved,sd` and keeps the old offset if the readings varied by more than 0.5 deg/s |
 
 If a board ignores the upload (the 1200 baud reset fails), double press its reset button to enter the bootloader (the FTHR840BOOT drive appears) and upload again.
@@ -133,3 +135,19 @@ After ~90 s of vigorous motion the boards returned to within ~1° of each other.
 - Heading shifts ≈4-5° when a board is tilted (residual magnetometer error).
 - Low-battery warning not yet seen on a real low battery.
 - The Pi's BLE connect occasionally needs a retry. The scripts in `host/` retry up to 3 times per attempt.
+
+## Tuning on the DOFBOT (2026-12-28, IMU 1, compass off)
+
+IMU 1 tied to the closed gripper, arm in the folded IMU pose, smooth test moves, tilt only scoring.
+
+| β | Shoulder still / 15 / 30 / 45 deg/s | Elbow still / 15 / 30 / 45 deg/s | Back within 1° after a 30° kick |
+|---|---|---|---|
+| 0.05 | 0.3 / 0.5 / 0.8 / 1.0° | 0.3 / 0.7 / 1.3 / 1.5° | 5.3 s |
+| 0.1 | 0.3 / 0.7 / 1.0 / 1.2° | 0.4 / 0.7 / 1.1 / 1.5° | 2.6 s |
+| 0.15 | 0.3 / 0.7 / 0.9 / 1.4° | 0.4 / 1.0 / 1.6 / 2.6° | |
+| 0.5 (firmware default) | 0.3 / 1.3 / 1.6 / 2.6° | 0.4 / 1.5 / 2.0 / 2.9° | 0.5 s |
+| 1.0 | 0.3 / 2.0 / 2.8 / 2.8° | 0.3 / 2.5 / 3.1 / 3.5° | |
+
+A lower β trusts the gyro more while the arm accelerates, so moving error roughly halves from 0.5 to 0.1. The correction rate is about 2β rad/s (5.7 deg/s at 0.05), far above the gyro drift after `gyrocal`.
+
+The gyro offset changes with temperature: on the z axis it was -5.55 deg/s at 26.7 °C and -5.92 deg/s about 1.5 °C warmer, just after flashing with USB connected. With the compass off, a `gyrocal` taken while the board warms or cools leaves a heading drift of up to about 0.7 deg/s. Calibrate only once the temperature (`temp?`) has settled.

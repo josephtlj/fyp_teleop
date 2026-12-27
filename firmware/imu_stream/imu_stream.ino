@@ -18,6 +18,8 @@
 //                           (off: gyro and accelerometer only, so heading comes from the gyro alone).
 //                           The Kalman filter always uses it. Resets to on at power up.
 //   mag?                    reply with mag,on or mag,off
+//   kick,<degrees>          tilt the Madgwick filters' estimate by this angle about the board's x axis,
+//                           to measure how fast each beta pulls it back. The board itself does not move
 //   temp?                   reply with temp,<degrees C> from the accelerometer and gyro chip (smoothed)
 //   gyrocal                 measure the gyro offset again over GYROCAL_S seconds while streaming continues.
 //                           The board must be held still: it replies gyrocal,<x>,<y>,<z>,<sd> (offset and
@@ -184,6 +186,18 @@ void handleCommand(char *cmd) {
   } else if (strcmp(cmd, "mag,off") == 0 || strcmp(cmd, "mag,on") == 0 || strcmp(cmd, "mag?") == 0) {
     if (cmd[3] == ',') useMag = strcmp(cmd + 4, "on") == 0;
     const char *reply = useMag ? "mag,on\n" : "mag,off\n";
+    bleuart.write((const uint8_t *)reply, strlen(reply));
+  } else if (strncmp(cmd, "kick,", 5) == 0) {
+    float half = strtof(cmd + 5, nullptr) * DEG_TO_RAD / 2;
+    float c = cosf(half), sn = sinf(half);
+    for (int i = 0; i < NUM_FILTERS; i++) {
+      if (!madgwicks[i]) continue;
+      float w, x, y, z;
+      madgwicks[i]->getQuaternion(&w, &x, &y, &z);
+      // q * (cos, sin, 0, 0): a rotation about the board's own x axis
+      madgwicks[i]->setQuaternion(w * c - x * sn, x * c + w * sn, y * c + z * sn, z * c - y * sn);
+    }
+    const char *reply = "kick,done\n";
     bleuart.write((const uint8_t *)reply, strlen(reply));
   } else if (strcmp(cmd, "temp?") == 0) {
     char line[24];

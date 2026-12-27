@@ -24,6 +24,9 @@ STATUS_PERIOD_S = 1.0
 BATTERY_PERIOD_S = 30.0
 TEMP_PERIOD_S = 2.0
 TEMP_LOG = os.path.expanduser("~/fyp_data/imu_temp.csv")
+# Lines written to this file (one per command, {id} is the board number) are sent to that board and
+# the file is removed, so commands can be sent while the bridge runs: echo kick,30 > ~/fyp_data/imu_cmd_1
+COMMAND_FILE = os.path.expanduser("~/fyp_data/imu_cmd_{id}")
 RECONNECT_DELAY_S = 2.0
 SILENCE_LIMIT_S = 3.0  # a connected board that sends nothing for this long counts as dropped
 WATCH_PERIOD_S = 0.5
@@ -63,6 +66,8 @@ class Board:
                 if new:
                     f.write("t,board,temp_c\n")
                 f.write(f"{t:.3f},{self.id},{self.temp_c:.2f}\n")
+        elif parts[0] == "kick":
+            log.info(f"{self.name}: kick applied")
         elif parts[0] == "mag" and len(parts) == 2:
             log.info(f"{self.name}: magnetometer {parts[1]}")
         elif parts[0] == "gyrocal" and len(parts) == 5:
@@ -132,6 +137,14 @@ async def run_board(board, connect_lock, stopping, commands):
                 if time.time() >= next_battery:
                     await client.write_gatt_char(NUS_RX, b"bat?\n")
                     next_battery = time.time() + BATTERY_PERIOD_S
+                path = COMMAND_FILE.format(id=board.id)
+                if os.path.exists(path):
+                    with open(path) as f:
+                        lines = [line.strip() for line in f if line.strip()]
+                    os.remove(path)
+                    for command in lines:
+                        await client.write_gatt_char(NUS_RX, (command + "\n").encode())
+                        log.info(f"{board.name}: sent {command}")
                 if time.time() >= next_temp:
                     await client.write_gatt_char(NUS_RX, b"temp?\n")
                     next_temp = time.time() + TEMP_PERIOD_S

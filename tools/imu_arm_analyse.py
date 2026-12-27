@@ -8,6 +8,8 @@ measures how far the board turned about that axis against how far the servo turn
   static: the error at each 3 s hold, relative to the hold at the start angle
   sweep:  the error while moving at each speed, and the lag that best lines the two up
   drift:  how far the board's reading at the start angle moved between the first and last hold there
+  tilt only: for joints that tilt the board, the same comparison using only the direction of gravity
+          inside the board, which heading drift (a wrong gyro offset with the compass off) cannot affect
 """
 import bisect
 import csv
@@ -65,6 +67,19 @@ def tilt_and_heading(ref, q):
     a, b = down(ref), down(q)
     tilt = math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b))))))
     return tilt, (heading(q) - heading(ref) + 180) % 360 - 180
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def down_in_board(q):
+    return qmul(qmul(qconj(q), (0, 0, 0, 1)), q)[1:]
+
+
+def tilt_about(dref, d, axis):
+    """Signed angle (degrees) gravity turned from dref to d inside the board, about axis."""
+    return math.degrees(math.atan2(sum(a * b for a, b in zip(cross(dref, d), axis)), sum(a * b for a, b in zip(dref, d))))
 
 
 def load(run):
@@ -147,6 +162,19 @@ def analyse_joint(name, servo, imu, servos, events):
         print("  return to start angle: not measured (the joint only moves one way from the start)")
 
     results = {"static_rms": rms(static_err), "static_max": max(abs(e) for e in static_err), "drift": drift}
+
+    # Tilt only, for joints that tilt the board: gravity's direction inside the board, about the axis it
+    # turned around between the start hold and the furthest hold.
+    tilt_axis = None
+    d_ref, d_far = down_in_board(ref[1]), down_in_board(plus[1])
+    c = cross(d_ref, d_far)
+    n = math.sqrt(sum(a * a for a in c))
+    if n > math.sin(math.radians(5)):
+        tilt_axis = tuple(a / n for a in c)
+        tsign = 1 if plus[2] - ref[2] >= 0 else -1
+        tilt_err = [tsign * tilt_about(d_ref, down_in_board(q), tilt_axis) - (s - ref[2])
+                    for _, q, s, _ in holds if q is not ref[1]]
+        print(f"  tilt only: static RMS error {rms(tilt_err):.2f} deg")
     phases = sorted({e["phase"] for e in events if e["phase"].startswith("sweep")}, key=lambda p: int(p[5:]))
     for phase in phases:
         ts = [float(e["t"]) for e in events if e["phase"] == phase]
@@ -162,8 +190,14 @@ def analyse_joint(name, servo, imu, servos, events):
                 best = (lag_ms, e)
             if lag_ms == 0:
                 no_lag = e
-        print(f"  {phase[5:]:>3} deg/s sweep: RMS error {no_lag:.2f} deg as recorded, "
-              f"{best[1]:.2f} deg after shifting by the best lag of {best[0]} ms")
+        line = (f"  {phase[5:]:>3} deg/s sweep: RMS error {no_lag:.2f} deg as recorded, "
+                f"{best[1]:.2f} deg after shifting by the best lag of {best[0]} ms")
+        if tilt_axis:
+            sv = interp_servo(servos, [t for t, _ in samples], servo)
+            terr = [tsign * tilt_about(d_ref, down_in_board(q), tilt_axis) - (v - ref[2])
+                    for (_, q), v in zip(samples, sv) if v is not None]
+            line += f", tilt only {rms(terr):.2f} deg"
+        print(line)
         results[phase] = (no_lag, best[1], best[0])
     return results
 
