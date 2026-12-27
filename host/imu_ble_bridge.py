@@ -23,7 +23,7 @@ from ble_common import NUS_RX, NUS_TX, connect, drop_stale_connections, line_spl
 STATUS_PERIOD_S = 1.0
 BATTERY_PERIOD_S = 30.0
 TEMP_PERIOD_S = 2.0
-TEMP_LOG = os.path.expanduser("~/fyp_data/imu_temp.csv")
+TEMP_LOG = os.path.expanduser("~/fyp_data/imu_thermal.csv")
 # Lines written to this file (one per command, {id} is the board number) are sent to that board and
 # the file is removed, so commands can be sent while the bridge runs: echo kick,30 > ~/fyp_data/imu_cmd_1
 COMMAND_FILE = os.path.expanduser("~/fyp_data/imu_cmd_{id}")
@@ -44,6 +44,7 @@ class Board:
         self.connected = False
         self.battery_mv = None
         self.temp_c = None
+        self.bias = None  # latest bias,<x>,<y>,<z>,<still> reply
         self.last_seq = None
         self.last_rx = 0.0
         self.lost = 0
@@ -59,13 +60,18 @@ class Board:
         parts = line.split(",")
         if parts[0] == "bat" and len(parts) == 2:
             self.battery_mv = int(parts[1])
+        elif parts[0] == "bias" and len(parts) == 5:
+            self.bias = parts[1:]
         elif parts[0] == "temp" and len(parts) == 2:
             self.temp_c = float(parts[1])
             new = not os.path.exists(TEMP_LOG)
             with open(TEMP_LOG, "a") as f:
                 if new:
-                    f.write("t,board,temp_c\n")
-                f.write(f"{t:.3f},{self.id},{self.temp_c:.2f}\n")
+                    f.write("t,board,temp_c,bias_x,bias_y,bias_z,tracking\n")
+                bias = ",".join(self.bias) if self.bias else ",,,"
+                f.write(f"{t:.3f},{self.id},{self.temp_c:.2f},{bias}\n")
+        elif parts[0] == "track" and len(parts) == 2:
+            log.info(f"{self.name}: gyro tracking {parts[1]}")
         elif parts[0] == "kick":
             log.info(f"{self.name}: kick applied")
         elif parts[0] == "mag" and len(parts) == 2:
@@ -146,6 +152,7 @@ async def run_board(board, connect_lock, stopping, commands):
                         await client.write_gatt_char(NUS_RX, (command + "\n").encode())
                         log.info(f"{board.name}: sent {command}")
                 if time.time() >= next_temp:
+                    await client.write_gatt_char(NUS_RX, b"bias?\n")
                     await client.write_gatt_char(NUS_RX, b"temp?\n")
                     next_temp = time.time() + TEMP_PERIOD_S
                 try:

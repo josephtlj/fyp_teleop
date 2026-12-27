@@ -20,6 +20,11 @@
 //   mag?                    reply with mag,on or mag,off
 //   kick,<degrees>          tilt the Madgwick filters' estimate by this angle about the board's x axis,
 //                           to measure how fast each beta pulls it back. The board itself does not move
+//   track,on / track,off    automatic gyro offset tracking (on at power up): whenever the board has been
+//                           still for TRACK_STILL_S, the offset moves a little toward the average gyro
+//                           reading, so it follows slow changes such as temperature
+//   bias?                   reply with bias,<x>,<y>,<z>,<still> (offset in deg/s, still 1 if tracking
+//                           is currently updating)
 //   temp?                   reply with temp,<degrees C> from the accelerometer and gyro chip (smoothed)
 //   gyrocal                 measure the gyro offset again over GYROCAL_S seconds while streaming continues.
 //                           The board must be held still: it replies gyrocal,<x>,<y>,<z>,<sd> (offset and
@@ -53,6 +58,16 @@ const float COMPARE_HZ = 25.0f;  // BLE send rate in compare mode (lines are lon
 const int GYRO_BIAS_SAMPLES = 200;
 const float GYROCAL_S = 10.0f;        // length of a gyrocal measurement
 const float GYROCAL_MAX_SD = 0.5f;  // deg/s: readings varying more than this mean the board moved
+// Automatic gyro offset tracking. Stillness is judged over windows of TRACK_WINDOW samples: the gyro and
+// accelerometer must both vary less than the limits below, and the gyro average must be close to the
+// current offset, for TRACK_STILL_S in a row. The offset then moves toward each window's average with a
+// time constant of TRACK_TAU_S.
+const int TRACK_WINDOW = 50;               // 0.5 s at FILTER_HZ
+const float TRACK_STILL_S = 1.0f;
+const float TRACK_TAU_S = 10.0f;
+const float TRACK_GYRO_SD = 0.6f;          // deg/s
+const float TRACK_ACCEL_SD = 0.01f;        // g
+const float TRACK_MAX_STEP = 1.5f;         // deg/s between the window average and the offset
 const uint32_t BAT_CHECK_MS = 5000;
 const int BAT_LOW_MV = 3500;  // about 10-15% left on a LiPo
 const int BAT_OK_MV = 3600;   // hysteresis so the warning doesn't flicker
@@ -85,6 +100,10 @@ bool compareMode = false;
 bool useMag = true;
 float tempC = 0;       // chip temperature, smoothed over about 0.5 s
 bool tempStarted = false;
+bool trackOn = true;
+bool trackStill = false;   // true while tracking is updating the offset
+double trackSum[6], trackSumSq[6];
+int trackCount = 0, trackStillWindows = 0;
 int gyroCalLeft = 0;  // samples still to take for a running gyrocal
 double gyroCalSum[3], gyroCalSumSq[3];
 bool batteryLow = false;
@@ -199,6 +218,17 @@ void handleCommand(char *cmd) {
     }
     const char *reply = "kick,done\n";
     bleuart.write((const uint8_t *)reply, strlen(reply));
+  } else if (strcmp(cmd, "track,on") == 0 || strcmp(cmd, "track,off") == 0) {
+    trackOn = strcmp(cmd + 6, "on") == 0;
+    trackStill = false;
+    trackStillWindows = 0;
+    const char *reply = trackOn ? "track,on\n" : "track,off\n";
+    bleuart.write((const uint8_t *)reply, strlen(reply));
+  } else if (strcmp(cmd, "bias?") == 0) {
+    char line[64];
+    int n = snprintf(line, sizeof(line), "bias,%.4f,%.4f,%.4f,%d\n", gyroBias[0] * SENSORS_RADS_TO_DPS,
+                     gyroBias[1] * SENSORS_RADS_TO_DPS, gyroBias[2] * SENSORS_RADS_TO_DPS, trackStill ? 1 : 0);
+    bleuart.write((uint8_t *)line, n);
   } else if (strcmp(cmd, "temp?") == 0) {
     char line[24];
     int n = snprintf(line, sizeof(line), "temp,%.2f\n", tempC);
@@ -275,6 +305,39 @@ void calibrateGyro() {
   for (int i = 0; i < 3; i++) gyroBias[i] /= GYRO_BIAS_SAMPLES;
 }
 
+// Automatic gyro offset tracking (see TRACK_* above). Gyro values are in rad/s, accel in m/s^2.
+void trackGyroBias(const sensors_event_t &g, const sensors_event_t &a) {
+  float v[6] = {g.gyro.x, g.gyro.y, g.gyro.z, a.acceleration.x / SENSORS_GRAVITY_STANDARD,
+                a.acceleration.y / SENSORS_GRAVITY_STANDARD, a.acceleration.z / SENSORS_GRAVITY_STANDARD};
+  for (int i = 0; i < 6; i++) {
+    trackSum[i] += v[i];
+    trackSumSq[i] += (double)v[i] * v[i];
+  }
+  if (++trackCount < TRACK_WINDOW) return;
+  bool still = true;
+  float mean[3];
+  for (int i = 0; i < 6; i++) {
+    double m = trackSum[i] / trackCount;
+    double var = trackSumSq[i] / trackCount - m * m;
+    float sd = sqrt(var > 0 ? var : 0);
+    if (i < 3) {
+      mean[i] = m;
+      if (sd * SENSORS_RADS_TO_DPS > TRACK_GYRO_SD || fabsf(mean[i] - gyroBias[i]) * SENSORS_RADS_TO_DPS > TRACK_MAX_STEP)
+        still = false;
+    } else if (sd > TRACK_ACCEL_SD) {
+      still = false;
+    }
+    trackSum[i] = trackSumSq[i] = 0;
+  }
+  trackCount = 0;
+  trackStillWindows = still ? trackStillWindows + 1 : 0;
+  trackStill = trackStillWindows * TRACK_WINDOW >= TRACK_STILL_S * FILTER_HZ;
+  if (trackStill) {
+    float k = (TRACK_WINDOW / FILTER_HZ) / TRACK_TAU_S;
+    for (int i = 0; i < 3; i++) gyroBias[i] += k * (mean[i] - gyroBias[i]);
+  }
+}
+
 // A reset in the middle of an I2C read (e.g. reflashing while the battery keeps the sensors
 // powered) can leave a sensor holding SDA low. Clocking SCL lets it finish and release the bus.
 void recoverI2C() {
@@ -330,9 +393,10 @@ void setup() {
   Serial.println("Calibrating gyro, keep still...");
   calibrateGyro();
   for (int i = 0; i < NUM_FILTERS; i++) filters[i]->begin(FILTER_HZ);
-  // Library default is 0.1. 0.5 settled ~10x faster after fast motion (0.6s vs 6.3s) with only
-  // ~0.02 deg more sample-to-sample jitter (recording: fyp_data/imu/beta_compare_1.csv).
-  madgwick.setBeta(0.5f);
+  // 0.1: on the DOFBOT with the compass off, moving error roughly halved against 0.5, and a 30 degree
+  // error still recovers in 2.6 s (docs/imu_notes.md, Tuning on the DOFBOT). 0.5 was chosen earlier for
+  // fast settling with the compass on.
+  madgwick.setBeta(0.1f);
 
   Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
   Bluefruit.begin();
@@ -379,6 +443,7 @@ void loop() {
   // A flag, not NAN, marks the first sample: isnan() never matched in this build.
   tempC = tempStarted ? tempC + 0.02f * (t.temperature - tempC) : t.temperature;
   tempStarted = true;
+  if (trackOn && gyroCalLeft == 0) trackGyroBias(g, a);
 
   if (gyroCalLeft > 0) {
     float raw[3] = {g.gyro.x, g.gyro.y, g.gyro.z};

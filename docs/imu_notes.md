@@ -32,6 +32,8 @@ BLE commands (one per line. The board's RX characteristic takes at most 20 bytes
 | `mag,off` / `mag,on` | Stop or start using the magnetometer in Madgwick and Mahony (off: heading from the gyro alone). Resets to on at power up. Replies `mag,off` or `mag,on` |
 | `mag?` | Reply `mag,on` or `mag,off` |
 | `kick,<deg>` | Tilt the Madgwick filters' estimate by this angle about the board's x axis (the board does not move), to measure recovery. Replies `kick,done` |
+| `track,on` / `track,off` | Automatic gyro offset tracking, on at power up. While the board has been still for 1 s (gyro and accelerometer quiet, gyro average within 1.5 deg/s of the offset), the offset moves toward the gyro average with a 10 s time constant |
+| `bias?` | Reply `bias,x,y,z,still` with the current gyro offset (deg/s) and 1 if tracking is updating it |
 | `temp?` | Reply `temp,<°C>` from the accelerometer and gyro chip, smoothed over about 0.5 s |
 | `gyrocal` | Measure the gyro offset again over 10 s while streaming. Hold the board still. Replies `gyrocal,x,y,z,sd` (deg/s), or `gyrocal,moved,sd` and keeps the old offset if the readings varied by more than 0.5 deg/s |
 
@@ -143,11 +145,13 @@ IMU 1 tied to the closed gripper, arm in the folded IMU pose, smooth test moves,
 | β | Shoulder still / 15 / 30 / 45 deg/s | Elbow still / 15 / 30 / 45 deg/s | Back within 1° after a 30° kick |
 |---|---|---|---|
 | 0.05 | 0.3 / 0.5 / 0.8 / 1.0° | 0.3 / 0.7 / 1.3 / 1.5° | 5.3 s |
-| 0.1 | 0.3 / 0.7 / 1.0 / 1.2° | 0.4 / 0.7 / 1.1 / 1.5° | 2.6 s |
+| 0.1 (firmware default) | 0.3 / 0.7 / 1.0 / 1.2° | 0.4 / 0.7 / 1.1 / 1.5° | 2.6 s |
 | 0.15 | 0.3 / 0.7 / 0.9 / 1.4° | 0.4 / 1.0 / 1.6 / 2.6° | |
-| 0.5 (firmware default) | 0.3 / 1.3 / 1.6 / 2.6° | 0.4 / 1.5 / 2.0 / 2.9° | 0.5 s |
+| 0.5 (default before 2026-12-28) | 0.3 / 1.3 / 1.6 / 2.6° | 0.4 / 1.5 / 2.0 / 2.9° | 0.5 s |
 | 1.0 | 0.3 / 2.0 / 2.8 / 2.8° | 0.3 / 2.5 / 3.1 / 3.5° | |
 
 A lower β trusts the gyro more while the arm accelerates, so moving error roughly halves from 0.5 to 0.1. The correction rate is about 2β rad/s (5.7 deg/s at 0.05), far above the gyro drift after `gyrocal`.
 
 The gyro offset changes with temperature: on the z axis it was -5.55 deg/s at 26.7 °C and -5.92 deg/s about 1.5 °C warmer, just after flashing with USB connected. With the compass off, a `gyrocal` taken while the board warms or cools leaves a heading drift of up to about 0.7 deg/s. Calibrate only once the temperature (`temp?`) has settled.
+
+The gyro offset also differs between power ups (z: -5.55 deg/s at 26.7 °C in one session, -5.20 deg/s at 27.0 °C in the next) and settles during the first minute after starting. Within one session, a 0.6 °C fall moved it by under 0.05 deg/s. Automatic tracking corrects both: it removed a 0.2 deg/s startup error within about a minute. The bridge logs temperature and offsets every 2 s to `~/fyp_data/imu_thermal.csv`.
