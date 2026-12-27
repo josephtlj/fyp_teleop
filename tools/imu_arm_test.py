@@ -12,8 +12,7 @@ Each joint starts from the IMU test pose and does:
   static: steps of 15 degrees out to +30 and -30, holding 3 s at each
   sweep:  0 to +30 to -30 to 0, twice, at 15, 30 and 45 degrees per second
 With --smooth, moves are streamed as small steps STREAM_HZ times a second, so the joint turns at a
-steady speed instead of starting and stopping every 15 degrees. This is still experimental: at 30
-deg/s and above the driver's position readings fall behind (docs/arm.md, Known issues).
+steady speed instead of starting and stopping every 15 degrees.
 Each joint stays at least LIMIT_MARGIN degrees inside its limits, so a joint near the end of its
 range (like the elbow at 0 in the folded pose) is only tested in the direction it can move.
 """
@@ -141,7 +140,7 @@ def main():
     ap.add_argument("--plan", action="store_true", help="print the targets and exit without moving")
     ap.add_argument("--out", help="folder for events.csv")
     ap.add_argument("--joints", default="1,2,3,4,5", help="servos to test, for example 3,4")
-    ap.add_argument("--smooth", action="store_true", help="stream moves as small steps (experimental)")
+    ap.add_argument("--smooth", action="store_true", help="stream moves as small steps")
     args = ap.parse_args()
 
     state = call("/api/state")

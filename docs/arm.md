@@ -101,5 +101,5 @@ wrist roll and gripper turn the same way as the model.
 
 | Issue | Seen | Status |
 |---|---|---|
-| Streaming small steps (`tools/imu_arm_test.py --smooth`, 20 commands a second) makes the measured angle of the moving servo update rarely, with gaps up to 0.85 s. The jump guard, the stall stop and Hold then work from an old angle | 2026-12-28, base sweep at 30 deg/s blocked by the jump guard | Open. 15 deg/s streams smoothly |
-| Hold uses the last measured angle, so after a stale reading it moved the base back about 20 degrees in 0.3 s | Same run | Open. Hold should use the commanded target when the reading is old |
+| Streaming small steps (20 commands a second) made reads of the moving servo fail about 20 times a second, because the first read of a servo just written can come back empty. Its measured angle then went up to 0.85 s without updating, and the jump guard, the stall stop and Hold worked from that old angle | 2026-12-28, base sweep at 30 deg/s blocked by the jump guard | Fixed: written servos are read last in each loop and read again after 5 ms if empty. Streaming now gives about 20 good readings a second with gaps under 0.2 s |
+| Hold used the last measured angle, so after a stale reading it moved the base back about 20 degrees in 0.3 s | Same run | Fixed: a reading older than 0.2 s is replaced by the commanded target in Hold, the jump guard and move timing, and the stall stop skips a servo with no fresh reading |

@@ -50,6 +50,10 @@ CALIBRATION_HEADER = """\
 IMU_POSE_DEFAULT = [90.0, 150.0, 0.0, 30.0, 90.0, 150.0]
 
 
+# A reading older than this is out of date: the commanded target is used in its place.
+STALE_S = 0.2
+
+
 class Calibration:
     def __init__(self, path):
         self.path = path
@@ -138,6 +142,7 @@ class ArmDriver(Node):
 
         self.lock = threading.Lock()
         self.measured = {}  # servo -> deg, last good reading
+        self.measured_at = {}  # servo -> time.monotonic() of that reading
         self.read_ok = {s: 0 for s in SERVOS}
         self.read_fail = {s: 0 for s in SERVOS}
         self.target = {}  # servo -> deg, last commanded
@@ -175,6 +180,14 @@ class ArmDriver(Node):
 
     # Commands -------------------------------------------------------------------------------
 
+    def current(self):
+        """Best known angle of each servo: the last reading if it is fresh, otherwise the last commanded
+        target. While commands stream in, reads of the moving servo can fail for a while, and acting on an
+        old reading would pull the arm back to where it was. Call with the lock held."""
+        now = time.monotonic()
+        return {s: deg if now - self.measured_at.get(s, 0.0) < STALE_S or s not in self.target else self.target[s]
+                for s, deg in self.measured.items()}
+
     def joint_angles(self, servo_deg):
         return {self.calib.joints[s]["name"]: self.calib.to_rad(s, d) for s, d in servo_deg.items() if s in ARM_SERVOS}
 
@@ -188,7 +201,7 @@ class ArmDriver(Node):
         if not targets:
             raise MoveRejected("No servo targets given.")
         with self.lock:
-            here = dict(self.measured)
+            here = self.current()
             if self.pending:
                 targets = {**self.pending[0], **targets}
         if len(here) < 6:
@@ -241,7 +254,7 @@ class ArmDriver(Node):
 
     def hold(self):
         with self.lock:
-            here = dict(self.measured)
+            here = self.current()
             self.pending = self.hold_targets(here) if len(here) == 6 else None
             self.alert = ""
         return "Holding the current position"
@@ -319,17 +332,24 @@ class ArmDriver(Node):
                         self.bus.write(*pending)
                         with self.lock:
                             self.target.update(pending[0])
-                            self.start_motion(dict(self.measured), pending[0], pending[1])
+                            self.start_motion(self.current(), pending[0], pending[1])
                     except OSError as e:
                         self.last_error = f"write failed: {e}"
-                for servo in SERVOS:
+                # The first read of a servo just written can come back empty, so written servos are read
+                # last, and once more after a short wait if that read is empty too.
+                written = set(pending[0]) if pending else set()
+                for servo in [s for s in SERVOS if s not in written] + [s for s in SERVOS if s in written]:
                     deg = self.bus.read(servo)
+                    if deg is None and servo in written:
+                        time.sleep(0.005)
+                        deg = self.bus.read(servo)
                     with self.lock:
                         if deg is None:
                             self.read_fail[servo] += 1
                         else:
                             self.read_ok[servo] += 1
                             self.measured[servo] = deg
+                            self.measured_at[servo] = time.monotonic()
                 self.check_stall()
             self.publish()
             time.sleep(max(0.0, period - (time.monotonic() - start)))
@@ -351,6 +371,8 @@ class ArmDriver(Node):
             for s, (a, b, t0, t1) in list(self.motion.items()):
                 if s == 6:
                     continue  # the gripper is meant to stop short when it closes on an object
+                if now - self.measured_at.get(s, 0.0) >= STALE_S:
+                    continue  # no fresh reading to judge by
                 expected = b if now >= t1 else a + (b - a) * (now - t0) / (t1 - t0)
                 lag = abs(self.measured.get(s, expected) - expected)
                 if lag <= self.safety.stall_deg:
@@ -361,7 +383,7 @@ class ArmDriver(Node):
                 since = self.lagging_since.setdefault(s, now)
                 if now - since < self.safety.stall_s:
                     continue
-                here = dict(self.measured)
+                here = self.current()
                 self.alert = (f"Stopped: {ROLES[s].lower()} is stuck at {here[s]:.0f} degrees, {lag:.0f} behind where "
                               f"it should be. Holding the arm where it is. Check for an obstacle.")
                 self.get_logger().error(self.alert)
