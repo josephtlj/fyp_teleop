@@ -175,7 +175,7 @@ def analyse_joint(name, servo, imu, servos, events):
         tilt_err = [tsign * tilt_about(d_ref, down_in_board(q), tilt_axis) - (s - ref[2])
                     for _, q, s, _ in holds if q is not ref[1]]
         print(f"  tilt only: static RMS error {rms(tilt_err):.2f} deg")
-    phases = sorted({e["phase"] for e in events if e["phase"].startswith("sweep")}, key=lambda p: int(p[5:]))
+    phases = sorted({e["phase"] for e in events if e["phase"].startswith("sweep")}, key=lambda p: float(p[5:]))
     for phase in phases:
         ts = [float(e["t"]) for e in events if e["phase"] == phase]
         t0, t1 = ts[0], ts[-1] + 0.6

@@ -34,6 +34,8 @@ BLE commands (one per line. The board's RX characteristic takes at most 20 bytes
 | `kick,<deg>` | Tilt the Madgwick filters' estimate by this angle about the board's x axis (the board does not move), to measure recovery. Replies `kick,done` |
 | `track,on` / `track,off` | Automatic gyro offset tracking, on at power up. While the board has been still for 1 s (gyro and accelerometer quiet, gyro average within 1.5 deg/s of the offset), the offset moves toward the gyro average with a 10 s time constant |
 | `bias?` | Reply `bias,x,y,z,still` with the current gyro offset (deg/s) and 1 if tracking is updating it |
+| `kick,<deg>,h` | Turn the estimate's heading by this angle about the vertical instead, to measure how fast the compass corrects heading |
+| `field?` | Reply `field,<µT>,<dip°>`: strength and dip of the calibrated magnetic field, smoothed over about 0.1 s. Nearby motors and metal change both |
 | `temp?` | Reply `temp,<°C>` from the accelerometer and gyro chip, smoothed over about 0.5 s |
 | `gyrocal` | Measure the gyro offset again over 10 s while streaming. Hold the board still. Replies `gyrocal,x,y,z,sd` (deg/s), or `gyrocal,moved,sd` and keeps the old offset if the readings varied by more than 0.5 deg/s |
 
@@ -154,4 +156,24 @@ A lower β trusts the gyro more while the arm accelerates, so moving error rough
 
 The gyro offset changes with temperature: on the z axis it was -5.55 deg/s at 26.7 °C and -5.92 deg/s about 1.5 °C warmer, just after flashing with USB connected. With the compass off, a `gyrocal` taken while the board warms or cools leaves a heading drift of up to about 0.7 deg/s. Calibrate only once the temperature (`temp?`) has settled.
 
+The finger warming test (26.5 to 30.0 °C and back) gave offset slopes of about -0.02 (x), -0.07 (y) and +0.07 (z) deg/s per °C. The two point z comparison above was settling after a reflash, not temperature.
+
 The gyro offset also differs between power ups (z: -5.55 deg/s at 26.7 °C in one session, -5.20 deg/s at 27.0 °C in the next) and settles during the first minute after starting. Within one session, a 0.6 °C fall moved it by under 0.05 deg/s. Automatic tracking corrects both: it removed a 0.2 deg/s startup error within about a minute. The bridge logs temperature and offsets every 2 s to `~/fyp_data/imu_thermal.csv`.
+
+## Compass on vs off on the DOFBOT (2026-12-29, IMU 1, β 0.1, tracking on)
+
+Same mount and pose as above, smooth test moves.
+
+| Test | Compass on | Compass off |
+|---|---|---|
+| Still, 5 min | heading within ±0.7° | about 0.3°/min before tracking, held by tracking |
+| Shoulder, elbow, wrist (tilt) | under 1° still, 1 to 1.4° moving | the same |
+| Base still, ±30° | 2.7° RMS, worst 4.1° | 0.8° RMS |
+| Base still, ±60° | 5.0° RMS, worst 6.5° | 1.1° RMS, worst 1.8° |
+| 30° heading kick, back within 1° | 13 s (β 0.1), 27 s (0.05), 2.6 s (0.5) | not corrected |
+
+With the compass on, β 0.05 and 0.5 were both worse than 0.1 on the base. While the compass corrects a heading error, the Madgwick filter also moves tilt by about 2.7°.
+
+The measured field changes with the board's direction: 28.6 µT at base 30°, 42.8 µT at 90° and 54.3 µT at 150°, and rolling the wrist changes it by about 13 µT. An undisturbed field would stay near 42 µT. The roll result points to a source that moves with the board, most likely the gripper servo next to it, which the off arm calibration does not include. The bridge logs the field 4 times a second to `~/fyp_data/imu_field.csv`.
+
+At ±60° the gyro alone reads within about 1% of the servo, so there is no real gyro scale error. Slow base turns at 1 and 3 deg/s with the compass off did not trigger tracking (active in 1 of 28 samples, offset unchanged).

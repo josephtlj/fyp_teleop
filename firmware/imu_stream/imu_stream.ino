@@ -20,6 +20,10 @@
 //   mag?                    reply with mag,on or mag,off
 //   kick,<degrees>          tilt the Madgwick filters' estimate by this angle about the board's x axis,
 //                           to measure how fast each beta pulls it back. The board itself does not move
+//   kick,<degrees>,h        turn the estimate's heading by this angle about the vertical instead, to
+//                           measure how fast the compass pulls heading back
+//   field?                  reply with field,<strength uT>,<dip degrees> of the calibrated magnetic
+//                           field (smoothed). Nearby motors and metal change both
 //   track,on / track,off    automatic gyro offset tracking (on at power up): whenever the board has been
 //                           still for TRACK_STILL_S, the offset moves a little toward the average gyro
 //                           reading, so it follows slow changes such as temperature
@@ -99,6 +103,8 @@ bool rawMode = false;
 bool compareMode = false;
 bool useMag = true;
 float tempC = 0;       // chip temperature, smoothed over about 0.5 s
+float fieldUT = 0;     // magnetic field strength, smoothed over about 0.1 s
+float fieldDip = 0;    // angle of the field below the horizontal, smoothed the same way
 bool tempStarted = false;
 bool trackOn = true;
 bool trackStill = false;   // true while tracking is updating the offset
@@ -207,14 +213,21 @@ void handleCommand(char *cmd) {
     const char *reply = useMag ? "mag,on\n" : "mag,off\n";
     bleuart.write((const uint8_t *)reply, strlen(reply));
   } else if (strncmp(cmd, "kick,", 5) == 0) {
-    float half = strtof(cmd + 5, nullptr) * DEG_TO_RAD / 2;
+    char *rest;
+    float half = strtof(cmd + 5, &rest) * DEG_TO_RAD / 2;
+    bool heading = strcmp(rest, ",h") == 0;
     float c = cosf(half), sn = sinf(half);
     for (int i = 0; i < NUM_FILTERS; i++) {
       if (!madgwicks[i]) continue;
       float w, x, y, z;
       madgwicks[i]->getQuaternion(&w, &x, &y, &z);
-      // q * (cos, sin, 0, 0): a rotation about the board's own x axis
-      madgwicks[i]->setQuaternion(w * c - x * sn, x * c + w * sn, y * c + z * sn, z * c - y * sn);
+      if (heading) {
+        // (cos, 0, 0, sin) * q: a rotation about the vertical, which only changes heading
+        madgwicks[i]->setQuaternion(c * w - sn * z, c * x - sn * y, c * y + sn * x, c * z + sn * w);
+      } else {
+        // q * (cos, sin, 0, 0): a rotation about the board's own x axis
+        madgwicks[i]->setQuaternion(w * c - x * sn, x * c + w * sn, y * c + z * sn, z * c - y * sn);
+      }
     }
     const char *reply = "kick,done\n";
     bleuart.write((const uint8_t *)reply, strlen(reply));
@@ -228,6 +241,10 @@ void handleCommand(char *cmd) {
     char line[64];
     int n = snprintf(line, sizeof(line), "bias,%.4f,%.4f,%.4f,%d\n", gyroBias[0] * SENSORS_RADS_TO_DPS,
                      gyroBias[1] * SENSORS_RADS_TO_DPS, gyroBias[2] * SENSORS_RADS_TO_DPS, trackStill ? 1 : 0);
+    bleuart.write((uint8_t *)line, n);
+  } else if (strcmp(cmd, "field?") == 0) {
+    char line[40];
+    int n = snprintf(line, sizeof(line), "field,%.2f,%.2f\n", fieldUT, fieldDip);
     bleuart.write((uint8_t *)line, n);
   } else if (strcmp(cmd, "temp?") == 0) {
     char line[24];
@@ -442,6 +459,16 @@ void loop() {
   updateMicros = micros() - start;
   // A flag, not NAN, marks the first sample: isnan() never matched in this build.
   tempC = tempStarted ? tempC + 0.02f * (t.temperature - tempC) : t.temperature;
+  float strength = sqrtf(mx * mx + my * my + mz * mz);
+  float accel = sqrtf(a.acceleration.x * a.acceleration.x + a.acceleration.y * a.acceleration.y +
+                      a.acceleration.z * a.acceleration.z);
+  // The accelerometer points up when still, so a field pointing down has a negative dot product.
+  float dip = (strength > 0 && accel > 0)
+                  ? -asinf((mx * a.acceleration.x + my * a.acceleration.y + mz * a.acceleration.z) /
+                           (strength * accel)) * RAD_TO_DEG
+                  : 0;
+  fieldUT = tempStarted ? fieldUT + 0.1f * (strength - fieldUT) : strength;
+  fieldDip = tempStarted ? fieldDip + 0.1f * (dip - fieldDip) : dip;
   tempStarted = true;
   if (trackOn && gyroCalLeft == 0) trackGyroBias(g, a);
 

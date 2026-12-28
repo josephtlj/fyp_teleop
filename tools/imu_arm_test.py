@@ -68,17 +68,21 @@ def offsets(path, lo, hi):
     return out
 
 
-def build_plan(pose, limits):
+def build_plan(pose, limits, static_only=False, speeds=SWEEP_SPEEDS, cycles=SWEEP_CYCLES, sweeps_only=False):
     """[(servo, phase, offset, target, speed)] in order."""
+    scale = REACH / 30
     steps = []
     for servo, name in JOINTS.items():
         zero = pose[servo - 1]
         lo, hi = reach(zero, limits[servo])
-        for off in offsets(STATIC_OFFSETS, lo, hi):
-            steps.append((servo, "static", off, zero + off, STATIC_SPEED))
-        for speed in SWEEP_SPEEDS:
-            for _ in range(SWEEP_CYCLES):
-                for off in offsets(SWEEP_PATH, lo, hi):
+        if not sweeps_only:
+            for off in offsets([o * scale for o in STATIC_OFFSETS], lo, hi):
+                steps.append((servo, "static", off, zero + off, STATIC_SPEED))
+        if static_only:
+            continue
+        for speed in speeds:
+            for _ in range(cycles):
+                for off in offsets([o * scale for o in SWEEP_PATH], lo, hi):
                     steps.append((servo, f"sweep{speed}", off, zero + off, speed))
     return steps
 
@@ -136,18 +140,28 @@ def wait_arrival(servo, target, timeout):
 
 
 def main():
+    global REACH
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", action="store_true", help="print the targets and exit without moving")
     ap.add_argument("--out", help="folder for events.csv")
     ap.add_argument("--joints", default="1,2,3,4,5", help="servos to test, for example 3,4")
     ap.add_argument("--smooth", action="store_true", help="stream moves as small steps")
+    ap.add_argument("--reach", type=float, default=REACH,
+                    help="largest offset in degrees, the other offsets are scaled to match")
+    ap.add_argument("--static-only", action="store_true", help="skip the sweeps")
+    ap.add_argument("--sweeps-only", action="store_true", help="skip the static holds")
+    ap.add_argument("--speeds", default=",".join(str(v) for v in SWEEP_SPEEDS), help="sweep speeds in deg/s")
+    ap.add_argument("--cycles", type=int, default=SWEEP_CYCLES, help="sweeps at each speed")
     args = ap.parse_args()
+    REACH = args.reach
 
     state = call("/api/state")
     pose = state["imu_deg"]
     only = {int(j) for j in args.joints.split(",")}
     limits = {s["servo"]: (s["min_deg"], s["max_deg"]) for s in state["servos"]}
-    plan = [s for s in build_plan(pose, limits) if s[0] in only]
+    speeds = [float(v) for v in args.speeds.split(",")]
+    plan = [s for s in build_plan(pose, limits, args.static_only, speeds, args.cycles, args.sweeps_only)
+            if s[0] in only]
     if args.plan:
         print(json.dumps({"imu_pose": pose, "steps": plan}))
         return
