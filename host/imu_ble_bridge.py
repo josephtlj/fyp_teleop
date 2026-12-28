@@ -80,6 +80,9 @@ class Board:
                 f.write(f"{t:.3f},{self.id},{parts[1]},{parts[2]}\n")
         elif parts[0] == "track" and len(parts) == 2:
             log.info(f"{self.name}: gyro tracking {parts[1]}")
+        elif parts[0] == "cal" and len(parts) == 7:
+            log.info(f"{self.name}: compass calibration offset {parts[1]}, {parts[2]}, {parts[3]} uT, "
+                     f"scale {parts[4]}, {parts[5]}, {parts[6]}")
         elif parts[0] == "led" and len(parts) == 2:
             log.info(f"{self.name}: running light brightness {parts[1]}")
         elif parts[0] == "kick":

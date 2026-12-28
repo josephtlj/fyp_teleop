@@ -50,6 +50,20 @@ returns the planned targets and duration without moving the arm. Scripts should 
 Limits of the model: link thickness is approximated by spheres of 20 to 30 mm, the arm is not
 checked against itself, and the table is assumed flat at the base's suction cups.
 
+## Teleop prototype
+
+`fyp_arm/teleop.py` starts with the arm driver, in mode off. It reads IMU 1 (`/imu/upper_arm`) and works out the upper arm's heading in the horizontal plane and its elevation above the horizontal. When teleop starts, the current poses of both arms become the reference: a heading change turns the base by the same angle, and an elevation change moves the shoulder by the same angle (a higher arm means a larger shoulder servo angle). Stopping and starting again works like a clutch.
+
+The Arm Console's Teleop panel switches the mode:
+
+| Mode | What happens |
+|---|---|
+| Preview | Targets are worked out and drawn as a translucent blue ghost arm over the real arm. The robot does not move |
+| Teleop on | Targets go to `/arm/servo_command` and through every safety check |
+| Teleop off | Nothing is sent and the arm holds |
+
+Teleop turns itself off when a command is rejected, the stall stop trips, a pose or Hold is requested, or IMU 1's data stops for 0.3 s. Motion is smoothed (0.15 s), limited to 45 deg/s, and the base stays within ±75° of where it started. While the arm points within 15° of straight up or down the base holds, because its heading is not defined there. Gains, signs and limits are ROS parameters of the `teleop` node.
+
 ## Ownership of the arm
 
 Only one program may use the arm. `tools/monitor.sh start` stops Yahboom's `YahboomArm.pyc` and

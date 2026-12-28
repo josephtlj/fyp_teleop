@@ -74,8 +74,10 @@ Results (spread of corrected field strength, lower is better):
 | Board | Fit | Offset (µT) |
 |---|---|---|
 | 1 | ±2.8 % | 37.5, −39.1, −19.4 |
-| 2 | ±3.0 % | 27.9, −24.9, −15.5 |
-| 3 | ±2.2 % | −1.5, −8.4, 9.6 |
+| 2 | ±2.2 % | −1.5, −8.4, 9.6 |
+| 3 | ±3.0 % | 27.9, −24.9, −15.5 |
+
+On 2026-12-29 boards 2 and 3 swapped firmware IDs to match their labels: the board that used to stream as FYP-IMU-3 is now FYP-IMU-2 and the other way round. The calibration is stored on each board and moved with it, so the rows above follow the current names.
 
 A full ellipsoid fit gave no improvement over the per-axis model (board 1: 2.7 % vs 2.8 %).
 

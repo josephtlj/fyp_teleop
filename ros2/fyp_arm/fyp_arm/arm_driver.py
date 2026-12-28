@@ -7,6 +7,10 @@ Topics:
   /arm/status          diagnostic_msgs/DiagnosticArray at 1 Hz
   /arm/joint_command   sensor_msgs/JointState in, target URDF joint angles in rad (any subset)
   /arm/servo_command   sensor_msgs/JointState in, target servo angles in degrees (servo1 to servo6)
+  /teleop/mode         std_msgs/String out, off/preview/on for the teleop node. Set to off whenever a
+                       teleop command is rejected, the stall stop trips, or a pose or Hold is requested
+  /teleop/limits       std_msgs/String out, JSON joint limits for the teleop node, every second
+  /teleop/status       std_msgs/String in, JSON status from the teleop node, shown in the Arm Console
 Services:
   /arm/set_torque (std_srvs/SetBool), /arm/home, /arm/rest, /arm/hold (std_srvs/Trigger)
 The Arm Console web page and its JSON API are served on http_port (default 8081).
@@ -29,6 +33,7 @@ from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
 
 from fyp_arm.dofbot_bus import DofbotBus, in_range
@@ -165,6 +170,12 @@ class ArmDriver(Node):
         self.status_pub = self.create_publisher(DiagnosticArray, "/arm/status", 10)
         self.create_subscription(JointState, "/arm/joint_command", self.on_joint_command, 10)
         self.create_subscription(JointState, "/arm/servo_command", self.on_servo_command, 10)
+        self.teleop = {"mode": "off", "message": "Teleop node not running"}
+        self.teleop_seen = 0.0
+        self.teleop_pub = self.create_publisher(String, "/teleop/mode", 10)
+        self.limits_pub = self.create_publisher(String, "/teleop/limits", 10)
+        self.create_subscription(String, "/teleop/status", self.on_teleop_status, 10)
+        self.create_timer(1.0, self.publish_limits)
         self.create_service(SetBool, "/arm/set_torque", self.srv_torque)
         self.create_service(Trigger, "/arm/home", lambda req, res: self.srv_trigger(res, self.home))
         self.create_service(Trigger, "/arm/rest", lambda req, res: self.srv_trigger(res, self.rest))
@@ -233,6 +244,21 @@ class ArmDriver(Node):
             self.pending = (targets, ms)
         return {"targets": targets, "ms": ms, "check": message}
 
+    def set_teleop(self, mode):
+        msg = String()
+        msg.data = mode
+        self.teleop_pub.publish(msg)
+
+    def on_teleop_status(self, msg):
+        self.teleop = json.loads(msg.data)
+        self.teleop_seen = time.monotonic()
+
+    def publish_limits(self):
+        msg = String()
+        msg.data = json.dumps({str(s): [self.calib.joints[s]["min_deg"], self.calib.joints[s]["max_deg"]]
+                               for s in ARM_SERVOS})
+        self.limits_pub.publish(msg)
+
     def home(self):
         self.move({s: self.calib.joints[s]["zero_deg"] for s in ARM_SERVOS}, named=True)
         return "Moving to the zero pose"
@@ -295,6 +321,10 @@ class ArmDriver(Node):
             self.move(targets)
         except MoveRejected as e:
             self.get_logger().warn(str(e), throttle_duration_sec=2.0)
+            if self.teleop.get("mode") == "on":
+                # Teleop stops rather than pushing again: the operator decides what to do next.
+                self.set_teleop("off")
+                self.alert = f"Teleop stopped: {e}"
 
     def srv_torque(self, req, res):
         try:
@@ -387,6 +417,7 @@ class ArmDriver(Node):
                 self.alert = (f"Stopped: {ROLES[s].lower()} is stuck at {here[s]:.0f} degrees, {lag:.0f} behind where "
                               f"it should be. Holding the arm where it is. Check for an obstacle.")
                 self.get_logger().error(self.alert)
+                self.set_teleop("off")
                 self.motion, self.lagging_since = {}, {}
                 self.pending = None
                 break
@@ -397,10 +428,12 @@ class ArmDriver(Node):
         with self.lock:
             self.target.update(inside)
 
-    def joint_positions(self):
+    def joint_positions(self, override=None):
+        """Model joint angles for the measured servo angles, with override {servo: deg} replacing some."""
         with self.lock:
             measured = dict(self.measured)
-        pos = {self.calib.joints[s]["name"]: self.calib.to_rad(s, measured.get(s, self.calib.joints[s]["zero_deg"]))
+        servo_deg = {**measured, **(override or {})}
+        pos = {self.calib.joints[s]["name"]: self.calib.to_rad(s, servo_deg.get(s, self.calib.joints[s]["zero_deg"]))
                for s in SERVOS}
         # Shown within the model's limits, so a gripper squeezing past closed doesn't overlap its fingers.
         for name, (lo, hi) in self.limits.items():
@@ -448,6 +481,12 @@ class ArmDriver(Node):
         pos, measured = self.joint_positions()
         with self.lock:
             target = dict(self.target)
+        teleop = self.teleop if time.monotonic() - self.teleop_seen < 2.0 else \
+            {"mode": "off", "message": "Teleop node not running"}
+        ghost = None
+        if teleop.get("mode") in ("preview", "on") and teleop.get("targets"):
+            # The pose teleop is asking for, drawn as a ghost arm over the real one.
+            ghost = self.joint_positions({int(k): v for k, v in teleop["targets"].items()})[0]
         safety = {"max_speed_dps": self.speed, "max_step_deg": self.safety.max_step,
                   "margin_mm": round(self.safety.margin * 1000), "alert": self.alert}
         if len(measured) == 6:
@@ -459,6 +498,7 @@ class ArmDriver(Node):
             "servos": [{"servo": s, "role": ROLES[s], **self.calib.joints[s],
                         "deg": measured.get(s), "target": target.get(s)} for s in SERVOS],
             "joints": pos, "rest_deg": self.calib.rest, "imu_deg": self.calib.imu_pose,
+            "teleop": teleop, "teleop_joints": ghost,
         }
 
     def destroy_node(self):
@@ -519,7 +559,19 @@ def make_handler(node):
                                      "unresponsive until a power cycle.")
                 return node.set_torque(bool(body["on"]))
             if path in ("/api/home", "/api/rest", "/api/imu", "/api/hold"):
+                node.set_teleop("off")
                 return getattr(node, path.split("/")[-1])()
+            if path == "/api/teleop":
+                mode = body["mode"]
+                if mode not in ("off", "preview", "on"):
+                    raise ValueError(f"unknown teleop mode {mode}")
+                if mode == "on" and not node.torque:
+                    raise ValueError("Turn torque on first")
+                node.set_teleop(mode)
+                if mode == "off":
+                    node.hold()
+                return {"off": "Teleop off, holding", "preview": "Teleop preview requested",
+                        "on": "Teleop on requested"}[mode]
             if path == "/api/calibration":
                 j = c.joints[int(body["servo"])]
                 for key in ("zero_deg", "direction", "scale", "min_deg", "max_deg"):

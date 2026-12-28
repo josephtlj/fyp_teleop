@@ -42,6 +42,7 @@ fyp_teleop/
 │   │   ├── fyp_arm/dofbot_bus.py      talks to the arm controller over I2C
 │   │   ├── fyp_arm/arm_driver.py      ROS2 node, web API, calibration
 │   │   ├── fyp_arm/safety.py          speed cap, jump guard, keep-out zones, stall stop
+│   │   ├── fyp_arm/teleop.py          teleop prototype: upper arm board drives base and shoulder
 │   │   ├── console/index.html         Arm Console web page
 │   │   ├── config/arm_calibration.yaml  servo zero, direction and limits per joint
 │   │   └── config/safety.yaml         safety limits and keep-out boxes

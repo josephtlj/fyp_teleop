@@ -72,6 +72,18 @@ a{color:var(--acc)}
     </div>
     <div id="msg"></div>
 
+    <h2>Teleop (prototype)</h2>
+    <p class="sub">The upper arm board (IMU 1) drives the base (swing your arm left and right) and the shoulder
+      (raise and lower it). Point your arm comfortably forward, then start: both arms' current poses become
+      the starting point. <b>Preview</b> moves only the translucent blue ghost arm in the 3D view, so you can
+      check the response before the real (grey) arm moves.</p>
+    <div class="bar">
+      <button id="tPreview">Preview</button>
+      <button class="primary" id="tOn">Teleop on</button>
+      <button class="danger" id="tOff">Teleop off</button>
+    </div>
+    <p class="sub" id="tStatus">Teleop status unknown</p>
+
     <h2>Joints</h2>
     <div id="joints"></div>
 
@@ -126,7 +138,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1, 2, 1.
 const grid = new THREE.GridHelper(0.6, 12, 0x888888, 0x555555); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
 new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }).observe(view);
 
-let robot = null;
+let robot = null, ghost = null;
 const loader = new URDFLoader();
 loader.packages = { fyp_monitor: "/model" };
 loader.loadMeshCb = (path, manager, done) => loader.defaultMeshLoader(path, manager, (mesh, err) => {
@@ -134,6 +146,14 @@ loader.loadMeshCb = (path, manager, done) => loader.defaultMeshLoader(path, mana
   done(mesh, err);
 });
 loader.load("/model/urdf/dofbot_light.urdf", r => { r.rotation.x = -Math.PI / 2; scene.add(r); robot = r; });
+// The ghost arm shows the pose teleop is asking for (translucent blue), over the real arm (grey).
+const ghostLoader = new URDFLoader();
+ghostLoader.packages = loader.packages;
+ghostLoader.loadMeshCb = (path, manager, done) => ghostLoader.defaultMeshLoader(path, manager, (mesh, err) => {
+  if (mesh) mesh.traverse(o => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.45, depthWrite: false }); });
+  done(mesh, err);
+});
+ghostLoader.load("/model/urdf/dofbot_light.urdf", r => { r.rotation.x = -Math.PI / 2; r.visible = false; scene.add(r); ghost = r; });
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
 // Joint controls ---------------------------------------------------------------------------
@@ -207,6 +227,19 @@ function render(s) {
   if (sf.alert && sf.alert !== lastAlert) say(sf.alert, true);
   lastAlert = sf.alert || "";
   if (robot) for (const [name, rad] of Object.entries(s.joints)) robot.setJointValue(name, rad);
+  if (ghost) {
+    ghost.visible = !!s.teleop_joints;
+    if (s.teleop_joints) for (const [name, rad] of Object.entries(s.teleop_joints)) ghost.setJointValue(name, rad);
+  }
+  const t = s.teleop || {};
+  const f = (v) => v == null ? "-" : v.toFixed(1) + "°";
+  let line = `${t.mode === "on" ? "ON" : t.mode === "preview" ? "PREVIEW" : "Off"}: ${t.message || ""}.`;
+  if (t.heading != null) line += ` Arm heading ${f(t.heading)}, elevation ${f(t.elevation)}.`;
+  if (t.targets) line += ` Change ${f(t.heading_change)} / ${f(t.elevation_change)}, targets base ${f(t.targets["1"])}, shoulder ${f(t.targets["2"])}.`;
+  if (t.imu_age_ms != null && t.board_ok) line += ` IMU data ${t.imu_age_ms} ms old.`;
+  if (t.board_ok === false) line += " No data from IMU 1.";
+  $("tStatus").textContent = line;
+  $("tStatus").className = "sub" + (t.mode === "on" ? " err" : "");
 }
 
 async function poll() {
@@ -227,6 +260,9 @@ $("hold").onclick = () => post("/api/hold");
 $("home").onclick = () => post("/api/home");
 $("rest").onclick = () => post("/api/rest");
 $("imu").onclick = () => post("/api/imu");
+$("tPreview").onclick = () => post("/api/teleop", { mode: "preview" });
+$("tOn").onclick = () => { if (confirm("Teleop moves the arm with your upper arm. Clear the space around the robot. Start?")) post("/api/teleop", { mode: "on" }); };
+$("tOff").onclick = () => post("/api/teleop", { mode: "off" });
 $("zeroAll").onclick = () => post("/api/calibration/zero_here", { servos: [1, 2, 3, 4, 5] });
 $("save").onclick = () => post("/api/calibration/save");
 $("reload").onclick = () => post("/api/calibration/reload");

@@ -23,6 +23,7 @@ setup(
     entry_points={
         "console_scripts": [
             "arm_driver = fyp_arm.arm_driver:main",
+            "teleop = fyp_arm.teleop:main",
         ],
     },
 )

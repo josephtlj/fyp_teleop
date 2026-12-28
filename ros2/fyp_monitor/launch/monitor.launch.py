@@ -25,6 +25,9 @@ def generate_launch_description():
         # The calibration file lives in the source tree so the console's edits survive rebuilds.
         Node(package="fyp_arm", executable="arm_driver", output="screen",
              parameters=[{"calibration_file": CALIBRATION, "safety_file": SAFETY}]),
+        # Teleop prototype: the upper arm board drives the base and shoulder. Starts in mode off,
+        # switched from the Arm Console.
+        Node(package="fyp_arm", executable="teleop", output="screen"),
         # Puts the IMU boards' frames (published by fyp_imu_bridge) 30 cm beside the arm.
         Node(package="tf2_ros", executable="static_transform_publisher", output="screen",
              arguments=["--frame-id", "base_link", "--child-frame-id", "imu_display",
