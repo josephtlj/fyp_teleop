@@ -32,6 +32,7 @@ BLE commands (one per line. The board's RX characteristic takes at most 20 bytes
 | `mag,off` / `mag,on` | Stop or start using the magnetometer in Madgwick and Mahony (off: heading from the gyro alone). Resets to on at power up. Replies `mag,off` or `mag,on` |
 | `mag?` | Reply `mag,on` or `mag,off` |
 | `kick,<deg>` | Tilt the Madgwick filters' estimate by this angle about the board's x axis (the board does not move), to measure recovery. Replies `kick,done` |
+| `led,<0-255>` | Brightness of the NeoPixel's dim green running light (20 at power up, 0 turns it off). It shows red while the battery is low and blue in raw mode |
 | `track,on` / `track,off` | Automatic gyro offset tracking, on at power up. While the board has been still for 1 s (gyro and accelerometer quiet, gyro average within 1.5 deg/s of the offset), the offset moves toward the gyro average with a 10 s time constant |
 | `bias?` | Reply `bias,x,y,z,still` with the current gyro offset (deg/s) and 1 if tracking is updating it |
 | `kick,<deg>,h` | Turn the estimate's heading by this angle about the vertical instead, to measure how fast the compass corrects heading |
@@ -177,3 +178,16 @@ With the compass on, β 0.05 and 0.5 were both worse than 0.1 on the base. While
 The measured field changes with the board's direction: 28.6 µT at base 30°, 42.8 µT at 90° and 54.3 µT at 150°, and rolling the wrist changes it by about 13 µT. An undisturbed field would stay near 42 µT. The roll result points to a source that moves with the board, most likely the gripper servo next to it, which the off arm calibration does not include. The bridge logs the field 4 times a second to `~/fyp_data/imu_field.csv`.
 
 At ±60° the gyro alone reads within about 1% of the servo, so there is no real gyro scale error. Slow base turns at 1 and 3 deg/s with the compass off did not trigger tracking (active in 1 of 28 samples, offset unchanged).
+
+## On the arm (2026-12-29, IMU 1 strapped to the upper arm, β 0.1, tracking on)
+
+Pointing routine standing in one spot: front mark, 30 s of free movement, front, side mark (90° away), front, 30 s hang, front. The direction of the arm's long axis is compared between holds, so twisting the upper arm does not count. Re-pointing at a mark by hand is only good to about ±5°.
+
+| Hold | Expected | Compass on | Compass off |
+|---|---|---|---|
+| Front after free movement | 0° | +10.7° | +51.2° |
+| Side | -90° | -89.9° | -82° from the front hold before it |
+| Front after the hang | 0° | +8.8°, back to +2.8° later | +65.6° |
+
+Fast human movement (up to about 190 deg/s) leaves a heading error in both modes. The compass pulls it back within about 10 to 15 s, while with the compass off it stays. Gyro tracking never updated on the arm, because a body is never as still as the robot. Held in the hand away from metal, the calibrated field stayed within 35.7 to 40.0 µT in every direction, so the compass calibration is good and the disturbance on the DOFBOT comes from the arm.
+

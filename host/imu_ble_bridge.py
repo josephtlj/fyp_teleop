@@ -80,6 +80,8 @@ class Board:
                 f.write(f"{t:.3f},{self.id},{parts[1]},{parts[2]}\n")
         elif parts[0] == "track" and len(parts) == 2:
             log.info(f"{self.name}: gyro tracking {parts[1]}")
+        elif parts[0] == "led" and len(parts) == 2:
+            log.info(f"{self.name}: running light brightness {parts[1]}")
         elif parts[0] == "kick":
             log.info(f"{self.name}: kick applied")
         elif parts[0] == "mag" and len(parts) == 2:

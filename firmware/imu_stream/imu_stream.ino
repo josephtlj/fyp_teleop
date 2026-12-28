@@ -34,7 +34,9 @@
 //                           The board must be held still: it replies gyrocal,<x>,<y>,<z>,<sd> (offset and
 //                           the largest standard deviation of the three axes, deg/s) when done, or
 //                           gyrocal,moved,<sd> and keeps the old offset if the readings varied too much
-// The NeoPixel glows red while the battery is low (below BAT_LOW_MV, cleared above BAT_OK_MV).
+//   led,<0-255>             brightness of the green running light (LED_LEVEL at power up), 0 turns it off
+// The NeoPixel shows dim green while running, red while the battery is low (below BAT_LOW_MV, cleared
+// above BAT_OK_MV) and blue in raw mode.
 //   filter,<name>           stream from madgwick, mahony, kalman, madgwick_b or madgwick_c
 //   beta,<name>,<value>     set beta of one of the Madgwick filters
 //   compare[,<a>,<b>,<c>]   toggle compare mode (optionally choosing the three filters, default
@@ -113,6 +115,8 @@ int trackCount = 0, trackStillWindows = 0;
 int gyroCalLeft = 0;  // samples still to take for a running gyrocal
 double gyroCalSum[3], gyroCalSumSq[3];
 bool batteryLow = false;
+const uint8_t LED_LEVEL = 20;  // about half as bright as the bootloader's green
+uint8_t ledLevel = LED_LEVEL;
 int active = 0;  // index into filters
 uint32_t updateMicros = 0;  // time taken by the last sensor read + all filter updates
 uint32_t seq = 0;
@@ -166,17 +170,22 @@ int readBatteryMv() {
   return raw * 3000 * 2 / 4096;
 }
 
+void updatePixel() {
+  pixel.setPixelColor(0, rawMode      ? pixel.Color(0, 0, 120)
+                         : batteryLow ? pixel.Color(40, 0, 0)
+                                      : pixel.Color(0, ledLevel, 0));
+  pixel.show();
+}
+
 void checkBattery() {
   static uint32_t last = 0;
   if (millis() - last < BAT_CHECK_MS) return;
   last = millis();
   int mv = readBatteryMv();
-  bool low = batteryLow ? mv < BAT_OK_MV : mv < BAT_LOW_MV;
-  if (low != batteryLow && !rawMode) {
-    batteryLow = low;
-    pixel.setPixelColor(0, low ? pixel.Color(40, 0, 0) : 0);
-    pixel.show();
-  }
+  batteryLow = batteryLow ? mv < BAT_OK_MV : mv < BAT_LOW_MV;
+  // Refreshed every check: the first update after a flash can be missed, which left the
+  // bootloader's bright green on.
+  updatePixel();
 }
 
 void handleCommand(char *cmd) {
@@ -184,8 +193,13 @@ void handleCommand(char *cmd) {
     rawMode = !rawMode;
     digitalWrite(LED_RED, rawMode ? HIGH : LOW);
     // The NeoPixel is far easier to see than the red LED: blue while recording.
-    pixel.setPixelColor(0, rawMode ? pixel.Color(0, 0, 120) : batteryLow ? pixel.Color(40, 0, 0) : 0);
-    pixel.show();
+    updatePixel();
+  } else if (strncmp(cmd, "led,", 4) == 0) {
+    ledLevel = (uint8_t)constrain(atoi(cmd + 4), 0, 255);
+    updatePixel();
+    char line[16];
+    int n = snprintf(line, sizeof(line), "led,%d\n", ledLevel);
+    bleuart.write((uint8_t *)line, n);
   } else if (strcmp(cmd, "compare") == 0) {
     compareMode = !compareMode;
   } else if (strncmp(cmd, "compare,", 8) == 0) {
@@ -385,8 +399,8 @@ void setup() {
   pinMode(LED_RED, OUTPUT);
   digitalWrite(LED_RED, LOW);
   pixel.begin();
-  pixel.clear();
-  pixel.show();
+  delay(2);
+  updatePixel();
 
   // Board revisions ship with either an LSM6DS33 or an LSM6DS3TR-C.
   if (lsm6ds33.begin_I2C()) imu = &lsm6ds33;
