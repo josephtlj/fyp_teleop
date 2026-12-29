@@ -57,7 +57,7 @@ class Teleop(Node):
         self.base_gain = p("base_gain", 1.0).value
         self.shoulder_gain = p("shoulder_gain", 1.0).value
         self.base_sign = p("base_sign", 1.0).value
-        self.shoulder_sign = p("shoulder_sign", 1.0).value
+        self.shoulder_sign = p("shoulder_sign", -1.0).value
         self.smooth_s = p("smooth_s", 0.15).value  # time constant of the smoothing filter
         self.deadband = p("deadband_deg", 0.5).value  # changes smaller than this are not sent
         self.max_speed = p("max_speed_dps", 45.0).value
@@ -126,11 +126,9 @@ class Teleop(Node):
                       "Move the arm to a pose first")
             return
         if mode == "preview":
-            # The shoulder servo angle equals the upper link's elevation toward the robot's front,
-            # so the ghost starts with its upper link pointing where the operator's arm points.
-            # Starting from the real arm instead fails when it leans back past upright: raising the
-            # arm then tips the ghost further back, which looks like pointing down.
-            b0, s0 = self.clamp(BASE, b0), self.clamp(SHOULDER, self.shoulder_sign * elevation)
+            # The ghost starts inside the range, so it follows straight away even when the
+            # real arm has sagged past a limit while the power was off.
+            b0, s0 = self.clamp(BASE, b0), self.clamp(SHOULDER, s0)
         # Starting fresh each time makes start a clutch: the current poses become the reference.
         self.ref = (heading, elevation, b0, s0)
         self.filtered = {BASE: b0, SHOULDER: s0}

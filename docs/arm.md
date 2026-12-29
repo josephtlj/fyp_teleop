@@ -52,19 +52,19 @@ checked against itself, and the table is assumed flat at the base's suction cups
 
 ## Teleop prototype
 
-`fyp_arm/teleop.py` starts with the arm driver, in mode off. It reads IMU 1 (`/imu/upper_arm`) and works out the upper arm's heading in the horizontal plane and its elevation above the horizontal. When teleop starts, the current poses of both arms become the reference: a heading change turns the base by the same angle, and an elevation change moves the shoulder by the same angle (a higher arm means a larger shoulder servo angle). Stopping and starting again works like a clutch.
+`fyp_arm/teleop.py` starts with the arm driver, in mode off. It reads IMU 1 (`/imu/upper_arm`) and works out the upper arm's heading in the horizontal plane and its elevation above the horizontal. When teleop starts, the current poses of both arms become the reference: a heading change turns the base by the same angle, and an elevation change moves the shoulder by the same angle (a higher arm means a smaller shoulder servo angle). Stopping and starting again works like a clutch.
 
 The Arm Console's Teleop panel switches the mode:
 
 | Mode | What happens |
 |---|---|
-| Preview | Targets are worked out and drawn as a translucent blue ghost arm over the real arm. The robot does not move. The ghost starts with its upper link pointing where the operator's arm points, not from the real arm's pose |
+| Preview | Targets are worked out and drawn as a translucent blue ghost arm over the real arm. The robot does not move. It starts from the real arm's pose, moved just inside the teleop range if the arm sagged past a limit |
 | Teleop on | Targets go to `/arm/servo_command` and through every safety check |
 | Teleop off | Nothing is sent and the arm holds |
 
 Teleop turns itself off when a command is rejected, the stall stop trips, a pose or Hold is requested, or IMU 1's data stops for 0.3 s. Motion is smoothed (0.15 s), limited to 45 deg/s, and the base stays within ±75° of where it started. While the arm points within 15° of straight up or down the base holds, because its heading is not defined there. Gains, signs and limits are ROS parameters of the `teleop` node. Teleop on refuses to start while the base or shoulder is outside the teleop range, so a sagged arm cannot make it jump.
 
-The shoulder servo angle equals the upper link's elevation toward the robot's front (0 is level and forward, 90 is upright). The mapping feels right only while the upper link is in front of upright: past upright, raising the arm tips the link further back, which looks like pointing down. Start live teleop from a pose that reaches forward.
+The shoulder servo angle equals the upper link's elevation toward the robot's front (0 is level and forward, 90 is upright, 150 in the rest pose leans back over the electronics board). Raising the arm lowers the servo angle, so from the rest pose the upper link rises toward upright. The same sign tips the link down toward the front once it is past upright.
 
 ## Ownership of the arm
 
