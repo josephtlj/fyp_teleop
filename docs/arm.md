@@ -58,11 +58,13 @@ The Arm Console's Teleop panel switches the mode:
 
 | Mode | What happens |
 |---|---|
-| Preview | Targets are worked out and drawn as a translucent blue ghost arm over the real arm. The robot does not move |
+| Preview | Targets are worked out and drawn as a translucent blue ghost arm over the real arm. The robot does not move. The ghost starts with its upper link pointing where the operator's arm points, not from the real arm's pose |
 | Teleop on | Targets go to `/arm/servo_command` and through every safety check |
 | Teleop off | Nothing is sent and the arm holds |
 
-Teleop turns itself off when a command is rejected, the stall stop trips, a pose or Hold is requested, or IMU 1's data stops for 0.3 s. Motion is smoothed (0.15 s), limited to 45 deg/s, and the base stays within ±75° of where it started. While the arm points within 15° of straight up or down the base holds, because its heading is not defined there. Gains, signs and limits are ROS parameters of the `teleop` node.
+Teleop turns itself off when a command is rejected, the stall stop trips, a pose or Hold is requested, or IMU 1's data stops for 0.3 s. Motion is smoothed (0.15 s), limited to 45 deg/s, and the base stays within ±75° of where it started. While the arm points within 15° of straight up or down the base holds, because its heading is not defined there. Gains, signs and limits are ROS parameters of the `teleop` node. Teleop on refuses to start while the base or shoulder is outside the teleop range, so a sagged arm cannot make it jump.
+
+The shoulder servo angle equals the upper link's elevation toward the robot's front (0 is level and forward, 90 is upright). The mapping feels right only while the upper link is in front of upright: past upright, raising the arm tips the link further back, which looks like pointing down. Start live teleop from a pose that reaches forward.
 
 ## Ownership of the arm
 

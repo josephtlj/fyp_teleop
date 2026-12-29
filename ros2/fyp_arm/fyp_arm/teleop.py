@@ -119,9 +119,21 @@ class Teleop(Node):
         if abs(elevation) > self.vertical_deg:
             self.stop("Raise your arm toward the robot first: it points too close to straight up or down to start")
             return
+        b0, s0 = self.servos[BASE], self.servos[SHOULDER]
+        inside = (b0, s0) == (self.clamp(BASE, b0), self.clamp(SHOULDER, s0))
+        if mode == "on" and not inside:
+            self.stop("The base or shoulder is outside the teleop range, so teleop did not start. "
+                      "Move the arm to a pose first")
+            return
+        if mode == "preview":
+            # The shoulder servo angle equals the upper link's elevation toward the robot's front,
+            # so the ghost starts with its upper link pointing where the operator's arm points.
+            # Starting from the real arm instead fails when it leans back past upright: raising the
+            # arm then tips the ghost further back, which looks like pointing down.
+            b0, s0 = self.clamp(BASE, b0), self.clamp(SHOULDER, self.shoulder_sign * elevation)
         # Starting fresh each time makes start a clutch: the current poses become the reference.
-        self.ref = (heading, elevation, self.servos[BASE], self.servos[SHOULDER])
-        self.filtered = {BASE: self.servos[BASE], SHOULDER: self.servos[SHOULDER]}
+        self.ref = (heading, elevation, b0, s0)
+        self.filtered = {BASE: b0, SHOULDER: s0}
         self.sent = dict(self.filtered)
         self.mode = mode
         self.message = "Preview: the arm does not move" if mode == "preview" else "Teleop on"

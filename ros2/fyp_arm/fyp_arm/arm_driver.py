@@ -567,10 +567,14 @@ def make_handler(node):
                     raise ValueError(f"unknown teleop mode {mode}")
                 if mode == "on" and not node.torque:
                     raise ValueError("Turn torque on first")
+                was_live = (node.teleop or {}).get("mode") == "on"
                 node.set_teleop(mode)
-                if mode == "off":
+                if mode == "off" and was_live:
+                    # Only live teleop moved the arm. Ending a preview sends nothing to the servos,
+                    # because a hold command switches them on.
                     node.hold()
-                return {"off": "Teleop off, holding", "preview": "Teleop preview requested",
+                    return "Teleop off, holding"
+                return {"off": "Teleop off", "preview": "Teleop preview requested",
                         "on": "Teleop on requested"}[mode]
             if path == "/api/calibration":
                 j = c.joints[int(body["servo"])]

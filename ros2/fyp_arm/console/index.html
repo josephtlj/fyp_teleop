@@ -18,6 +18,10 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1
 h1{font-size:19px;margin:0}
 h2{font-size:14px;margin:20px 0 8px}
 .sub{color:var(--muted);margin:2px 0 12px;font-size:13px}
+.readings{list-style:none;margin:4px 0 14px;padding:0;font-size:13px}
+.readings li{display:flex;gap:8px;padding:2px 0}
+.readings .k{color:var(--muted);min-width:150px}
+.readings.on .v{color:var(--bad)}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 button{font:inherit;font-size:13px;padding:7px 12px;border:1px solid var(--rule);border-radius:7px;background:transparent;color:var(--ink);cursor:pointer}
 button:hover{border-color:var(--acc)}
@@ -74,15 +78,15 @@ a{color:var(--acc)}
 
     <h2>Teleop (prototype)</h2>
     <p class="sub">The upper arm board (IMU 1) drives the base (swing your arm left and right) and the shoulder
-      (raise and lower it). Point your arm comfortably forward, then start: both arms' current poses become
-      the starting point. <b>Preview</b> moves only the translucent blue ghost arm in the 3D view, so you can
-      check the response before the real (grey) arm moves.</p>
+      (raise and lower it). Strap it with the USB port toward your elbow, point your arm comfortably forward,
+      then start. <b>Preview</b> moves only the translucent blue ghost arm in the 3D view, starting with its
+      upper link pointing where your arm points. <b>Teleop on</b> starts from the real (grey) arm's pose.</p>
     <div class="bar">
       <button id="tPreview">Preview</button>
       <button class="primary" id="tOn">Teleop on</button>
       <button class="danger" id="tOff">Teleop off</button>
     </div>
-    <p class="sub" id="tStatus">Teleop status unknown</p>
+    <ul class="readings" id="tStatus"><li><span class="k">Status</span><span class="v">unknown</span></li></ul>
 
     <h2>Joints</h2>
     <div id="joints"></div>
@@ -141,18 +145,21 @@ new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; re
 let robot = null, ghost = null;
 const loader = new URDFLoader();
 loader.packages = { fyp_monitor: "/model" };
-loader.loadMeshCb = (path, manager, done) => loader.defaultMeshLoader(path, manager, (mesh, err) => {
-  if (mesh) mesh.traverse(o => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0xc3c9d1, metalness: 0.15, roughness: 0.6 }); });
-  done(mesh, err);
-});
+// urdf-loader replaces the material of a bare mesh with the URDF's colour, so each mesh is
+// wrapped in a group to keep the material set here.
+const wrapped = (mesh, material) => {
+  if (!mesh) return mesh;
+  mesh.traverse(o => { if (o.isMesh) o.material = material; });
+  const g = new THREE.Group(); g.add(mesh); return g;
+};
+const realMaterial = new THREE.MeshStandardMaterial({ color: 0xc3c9d1, metalness: 0.15, roughness: 0.6 });
+const ghostMaterial = new THREE.MeshStandardMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.5, depthWrite: false });
+loader.loadMeshCb = (path, manager, done) => loader.defaultMeshLoader(path, manager, (mesh, err) => done(wrapped(mesh, realMaterial), err));
 loader.load("/model/urdf/dofbot_light.urdf", r => { r.rotation.x = -Math.PI / 2; scene.add(r); robot = r; });
 // The ghost arm shows the pose teleop is asking for (translucent blue), over the real arm (grey).
 const ghostLoader = new URDFLoader();
 ghostLoader.packages = loader.packages;
-ghostLoader.loadMeshCb = (path, manager, done) => ghostLoader.defaultMeshLoader(path, manager, (mesh, err) => {
-  if (mesh) mesh.traverse(o => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.45, depthWrite: false }); });
-  done(mesh, err);
-});
+ghostLoader.loadMeshCb = (path, manager, done) => ghostLoader.defaultMeshLoader(path, manager, (mesh, err) => done(wrapped(mesh, ghostMaterial), err));
 ghostLoader.load("/model/urdf/dofbot_light.urdf", r => { r.rotation.x = -Math.PI / 2; r.visible = false; scene.add(r); ghost = r; });
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
@@ -233,13 +240,28 @@ function render(s) {
   }
   const t = s.teleop || {};
   const f = (v) => v == null ? "-" : v.toFixed(1) + "°";
-  let line = `${t.mode === "on" ? "ON" : t.mode === "preview" ? "PREVIEW" : "Off"}: ${t.message || ""}.`;
-  if (t.heading != null) line += ` Arm heading ${f(t.heading)}, elevation ${f(t.elevation)}.`;
-  if (t.targets) line += ` Change ${f(t.heading_change)} / ${f(t.elevation_change)}, targets base ${f(t.targets["1"])}, shoulder ${f(t.targets["2"])}.`;
-  if (t.imu_age_ms != null && t.board_ok) line += ` IMU data ${t.imu_age_ms} ms old.`;
-  if (t.board_ok === false) line += " No data from IMU 1.";
-  $("tStatus").textContent = line;
-  $("tStatus").className = "sub" + (t.mode === "on" ? " err" : "");
+  const rows = [
+    ["Mode", t.mode === "on" ? "ON (the robot follows)" : t.mode === "preview" ? "Preview (ghost only)" : "Off"],
+    ["Message", t.message || "-"],
+    ["IMU 1", t.board_ok === false ? "no data" : t.imu_age_ms != null ? `data ${t.imu_age_ms} ms old` : "-"],
+    ["Arm heading", f(t.heading)],
+    ["Arm elevation", f(t.elevation)],
+  ];
+  if (t.targets) rows.push(
+    ["Swing since start", f(t.heading_change)],
+    ["Raise since start", f(t.elevation_change)],
+    ["Base target", f(t.targets["1"])],
+    ["Shoulder target", f(t.targets["2"])]);
+  $("tStatus").replaceChildren(...rows.map(([k, v]) => {
+    const li = document.createElement("li");
+    const a = document.createElement("span"); a.className = "k"; a.textContent = k;
+    const b = document.createElement("span"); b.className = "v"; b.textContent = v;
+    li.append(a, b); return li;
+  }));
+  $("tPreview").textContent = t.mode === "preview" ? "Stop preview" : "Preview";
+  $("tPreview").className = t.mode === "preview" ? "primary" : "";
+  $("tPreview").disabled = t.mode === "on";
+  $("tStatus").className = "readings" + (t.mode === "on" ? " on" : "");
 }
 
 async function poll() {
@@ -260,7 +282,8 @@ $("hold").onclick = () => post("/api/hold");
 $("home").onclick = () => post("/api/home");
 $("rest").onclick = () => post("/api/rest");
 $("imu").onclick = () => post("/api/imu");
-$("tPreview").onclick = () => post("/api/teleop", { mode: "preview" });
+// Preview is a toggle: pressing it again during preview ends it.
+$("tPreview").onclick = () => post("/api/teleop", { mode: state && state.teleop && state.teleop.mode === "preview" ? "off" : "preview" });
 $("tOn").onclick = () => { if (confirm("Teleop moves the arm with your upper arm. Clear the space around the robot. Start?")) post("/api/teleop", { mode: "on" }); };
 $("tOff").onclick = () => post("/api/teleop", { mode: "off" });
 $("zeroAll").onclick = () => post("/api/calibration/zero_here", { servos: [1, 2, 3, 4, 5] });
