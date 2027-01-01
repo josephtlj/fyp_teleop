@@ -2,7 +2,8 @@ imu_udp_node:
   ros__parameters:
     port: 9870
     # Body segment of board 1, 2 and 3, in that order. Topics are /imu/<segment>.
-    segments: ["upper_arm", "forearm", "hand"]
+    # Board 1 is strapped to the torso, board 2 to the upper arm and board 3 to the forearm above the wrist.
+    segments: ["torso", "upper_arm", "forearm"]
     # Orientation variance per axis in rad^2. 0.0012 is about (2 deg)^2, the boards'
     # typical disagreement during slow motion in the consistency test.
     orientation_variance: 0.0012

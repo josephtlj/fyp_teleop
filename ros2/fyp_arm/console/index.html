@@ -46,6 +46,10 @@ li{margin:3px 0}
 a{color:var(--acc)}
 .speed{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
 .speed input{width:120px;margin:0}
+.step{border:1px solid var(--rule);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+.step.active{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent)}
+.step .count{font-size:28px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums}
+.step.bad{border-color:var(--bad);color:var(--bad)}
 @media(max-width:900px){.app{grid-template-columns:1fr;grid-template-rows:45vh auto}.side{border-left:0;border-top:1px solid var(--rule)}}
 </style>
 <script type="importmap">
@@ -76,8 +80,20 @@ a{color:var(--acc)}
     </div>
     <div id="msg"></div>
 
+    <h2>Body calibration (three boards)</h2>
+    <p class="sub">Strap <b>IMU 1</b> flat on your breastbone, <b>IMU 2</b> on the outer side of your upper arm just
+      above the elbow, and <b>IMU 3</b> on the back of your forearm where a watch sits, any way round but firmly.
+      Press <b>Calibrate</b> and follow the two poses. Each pose gets a countdown, then holds for a second.
+      Redo it whenever a board is strapped on again. The grey figure in the 3D view is you, facing the same way as the
+      robot.</p>
+    <div class="bar">
+      <button class="primary" id="bCal">Calibrate</button>
+    </div>
+    <div class="step" id="bStep">-</div>
+    <ul class="readings" id="bStatus"></ul>
+
     <h2>Teleop (prototype)</h2>
-    <p class="sub">The upper arm board (IMU 1) drives the base (swing your arm left and right) and the shoulder
+    <p class="sub">The upper arm board (IMU 2) drives the base (swing your arm left and right) and the shoulder
       (raise and lower it). Strap it with the USB port toward your elbow, point your arm comfortably forward,
       then start. <b>Preview</b> moves only the translucent blue ghost arm in the 3D view, starting from the real
       (grey) arm's pose, so you can check the response before the real arm moves.</p>
@@ -110,6 +126,7 @@ a{color:var(--acc)}
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import URDFLoader from "urdf-loader";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 const $ = id => document.getElementById(id);
 const host = location.hostname;
@@ -131,15 +148,19 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 10);
 // ?cam=x,y,z sets the starting viewpoint (three.js axes: y up, the board lies along -x)
 const cam = new URLSearchParams(location.search).get("cam")?.split(",").map(Number);
-camera.position.set(...(cam?.length === 3 ? cam : [0.45, 0.32, -0.35]));
+camera.position.set(...(cam?.length === 3 ? cam : [0.95, 0.5, 0.95]));
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(devicePixelRatio);
 view.appendChild(renderer.domElement);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.2, 0);
+// ?look=x,y,z sets the point the view orbits around
+const look = new URLSearchParams(location.search).get("look")?.split(",").map(Number);
+controls.target.set(...(look?.length === 3 ? look : [-0.08, 0.08, 0.15]));
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1, 2, 1.5); scene.add(sun);
-const grid = new THREE.GridHelper(0.6, 12, 0x888888, 0x555555); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
+// 1.2 m across in 5 cm squares, reaching under the operator figure. Its lines run along the robot's
+// (and the operator's) forward and sideways directions, to judge whether an arm points straight.
+const grid = new THREE.GridHelper(1.2, 24, 0x888888, 0x555555); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
 new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }).observe(view);
 
 let robot = null, ghost = null;
@@ -161,6 +182,114 @@ const ghostLoader = new URDFLoader();
 ghostLoader.packages = loader.packages;
 ghostLoader.loadMeshCb = (path, manager, done) => ghostLoader.defaultMeshLoader(path, manager, (mesh, err) => done(wrapped(mesh, ghostMaterial), err));
 ghostLoader.load("/model/urdf/dofbot_light.urdf", r => { r.rotation.x = -Math.PI / 2; r.visible = false; scene.add(r); ghost = r; });
+// The operator, drawn from the body node beside the robot and facing the same way. A grey mannequin
+// (three.js's Xbot), with everything below the waist hidden, is posed from the directions. If it cannot be downloaded, a stick figure is drawn
+// instead with typical proportions (m). Either way it is only a picture.
+const FIG = { at: [-0.15, -0.35, 0], height: 0.55, hip: 0, scale: 0.4, torso: 0.5, shoulder: 0.18, upper: 0.3, forearm: 0.33 };
+const HUMAN_URL = "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/Xbot.glb";
+const toThree = v => new THREE.Vector3(v[0], v[2], -v[1]);  // ROS (x forward, y left, z up) to three.js
+const add = (a, b, k = 1) => a.map((x, i) => x + k * b[i]);
+const limbMat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 });
+const figure = new THREE.Group(); figure.visible = false; scene.add(figure);
+const limb = c => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 12), limbMat(c)); figure.add(m); return m; };
+const limbs = { torso: limb(0x8a93a0), shoulders: limb(0x8a93a0), upper: limb(0xe8743b), forearm: limb(0x2e9d5b) };
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.022, 16, 12), limbMat(0x8a93a0)); figure.add(head);
+function place(m, a, b, r = 0.007) {
+  if (!a || !b) { m.visible = false; return; }
+  const A = toThree(a), B = toThree(b), d = B.clone().sub(A), len = d.length();
+  m.visible = len > 1e-6;
+  m.position.copy(A).addScaledVector(d, 0.5);
+  m.scale.set(r, len, r);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+}
+function drawSticks(b) {
+  const k = FIG.scale, up = b.torso.up;
+  const hip = add(FIG.at, [0, 0, FIG.hip]);
+  const neck = add(hip, up, FIG.torso * k);
+  // Right is forward x up, so the right shoulder stays square to the torso when leaning.
+  const r = [0, up[2], -up[1]], n = Math.hypot(...r) || 1;
+  const shoulder = add(neck, r.map(x => x / n), FIG.shoulder * k);
+  const elbow = b.upper_arm ? add(shoulder, b.upper_arm.dir, FIG.upper * k) : null;
+  const wrist = elbow && b.forearm ? add(elbow, b.forearm.dir, FIG.forearm * k) : null;
+  place(limbs.torso, hip, neck, 0.012);
+  place(limbs.shoulders, add(neck, r.map(x => x / n), -FIG.shoulder * k), shoulder);
+  place(limbs.upper, shoulder, elbow);
+  place(limbs.forearm, elbow, wrist);
+  head.position.copy(toThree(add(neck, up, 0.05)));
+}
+
+// Mannequin: each posed bone is turned from its rest pose so that it points along the wanted direction.
+let human = null;
+new GLTFLoader().load(HUMAN_URL, g => {
+  const root = g.scene;
+  // Both sides of the surface are drawn, so the open waist looks solid.
+  const grey = new THREE.MeshStandardMaterial({ color: 0xa7adb5, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide });
+  // Everything below the waist is removed: triangles whose corners all move mostly with the hips or legs.
+  // Unlike cutting at a height, this keeps the arms whole wherever they point.
+  const LOWER = /Hips|UpLeg|Leg|Foot|Toe/;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    o.material = grey; o.frustumCulled = false;
+    if (!o.isSkinnedMesh || !o.geometry.index) return;
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = o.skeleton.bones;
+    const lower = new Uint8Array(si.count);
+    for (let v = 0; v < si.count; v++) {
+      let w = 0;
+      for (let k = 0; k < 4; k++) if (LOWER.test(bones[si.getComponent(v, k)].name)) w += sw.getComponent(v, k);
+      lower[v] = w > 0.5;
+    }
+    const idx = g.index.array, keep = [];
+    for (let t = 0; t < idx.length; t += 3)
+      if (!(lower[idx[t]] && lower[idx[t + 1]] && lower[idx[t + 2]])) keep.push(idx[t], idx[t + 1], idx[t + 2]);
+    g.setIndex(keep);
+  });
+  root.rotation.y = Math.PI / 2;  // the model faces +z, the robot's front is +x
+  const bone = n => root.getObjectByName("mixamorig" + n) || root.getObjectByName("mixamorig:" + n);
+  // Sized from the skeleton, since a bounding box of a skinned mesh is unreliable.
+  const y = n => { root.updateMatrixWorld(true); return bone(n).getWorldPosition(new THREE.Vector3()).y; };
+  root.scale.multiplyScalar(FIG.height / (y("HeadTop_End") - y("LeftToe_End")));
+  // The waist (the bottom of the spine) sits on the grid, level with the robot's base. A hanging arm
+  // passes through the grid, which stays visible because the grid is only lines.
+  root.position.copy(toThree(FIG.at));
+  root.position.y -= y("Spine");
+  console.info("mannequin", "height", (y("HeadTop_End") - y("LeftToe_End")).toFixed(3), "scale", root.scale.x.toExponential(2));
+  root.visible = false;
+  scene.add(root);
+  root.updateMatrixWorld(true);
+  const chain = { Spine: "Neck", RightArm: "RightForeArm", RightForeArm: "RightHand", LeftArm: "LeftForeArm", LeftForeArm: "LeftHand" };
+  const bones = {}, rest = {};
+  for (const [n, child] of Object.entries(chain)) {
+    const b = bone(n), c = bone(child);
+    if (!b || !c) { console.warn("mannequin bone missing", n); return; }
+    const a = b.getWorldPosition(new THREE.Vector3()), e = c.getWorldPosition(new THREE.Vector3());
+    bones[n] = b;
+    rest[n] = { q: b.getWorldQuaternion(new THREE.Quaternion()), dir: e.sub(a).normalize() };
+  }
+  human = { root, bones, rest };
+}, undefined, e => console.warn("mannequin not loaded, using the stick figure", e));
+
+const _pq = new THREE.Quaternion();
+function aim(name, dir) {
+  const b = human.bones[name], r = human.rest[name];
+  const want = new THREE.Quaternion().setFromUnitVectors(r.dir, dir.clone().normalize()).multiply(r.q);
+  b.parent.updateMatrixWorld(true);
+  b.parent.getWorldQuaternion(_pq);
+  b.quaternion.copy(_pq.invert().multiply(want));
+  b.updateMatrixWorld(true);
+}
+function drawFigure(b) {
+  const show = !!(b && b.calibrated && b.torso);
+  figure.visible = show && !human;
+  if (human) human.root.visible = show;
+  if (!show) return;
+  if (!human) return drawSticks(b);
+  const down = toThree([0, 0, -1]);
+  aim("Spine", toThree(b.torso.up));
+  aim("LeftArm", toThree([0, 0.15, -1]));  // the free arm hangs at the side
+  aim("LeftForeArm", down);
+  aim("RightArm", b.upper_arm ? toThree(b.upper_arm.dir) : down);
+  aim("RightForeArm", b.forearm ? toThree(b.forearm.dir) : b.upper_arm ? toThree(b.upper_arm.dir) : down);
+}
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
 // Joint controls ---------------------------------------------------------------------------
@@ -238,12 +367,13 @@ function render(s) {
     ghost.visible = !!s.teleop_joints;
     if (s.teleop_joints) for (const [name, rad] of Object.entries(s.teleop_joints)) ghost.setJointValue(name, rad);
   }
+  renderBody(s.body || {});
   const t = s.teleop || {};
   const f = (v) => v == null ? "-" : v.toFixed(1) + "°";
   const rows = [
     ["Mode", t.mode === "on" ? "ON (the robot follows)" : t.mode === "preview" ? "Preview (ghost only)" : "Off"],
     ["Message", t.message || "-"],
-    ["IMU 1", t.board_ok === false ? "no data" : t.imu_age_ms != null ? `data ${t.imu_age_ms} ms old` : "-"],
+    ["IMU 2", t.board_ok === false ? "no data" : t.imu_age_ms != null ? `data ${t.imu_age_ms} ms old` : "-"],
     ["Arm heading", f(t.heading)],
     ["Arm elevation", f(t.elevation)],
   ];
@@ -252,16 +382,53 @@ function render(s) {
     ["Raise since start", f(t.elevation_change)],
     ["Base target", f(t.targets["1"])],
     ["Shoulder target", f(t.targets["2"])]);
-  $("tStatus").replaceChildren(...rows.map(([k, v]) => {
-    const li = document.createElement("li");
-    const a = document.createElement("span"); a.className = "k"; a.textContent = k;
-    const b = document.createElement("span"); b.className = "v"; b.textContent = v;
-    li.append(a, b); return li;
-  }));
+  $("tStatus").replaceChildren(...listRows(rows));
   $("tPreview").textContent = t.mode === "preview" ? "Stop preview" : "Preview";
   $("tPreview").className = t.mode === "preview" ? "primary" : "";
   $("tPreview").disabled = t.mode === "on";
   $("tStatus").className = "readings" + (t.mode === "on" ? " on" : "");
+}
+
+function listRows(rows) {
+  return rows.map(([k, v]) => {
+    const li = document.createElement("li");
+    const a = document.createElement("span"); a.className = "k"; a.textContent = k;
+    const b = document.createElement("span"); b.className = "v"; b.textContent = v;
+    li.append(a, b); return li;
+  });
+}
+
+function renderBody(b) {
+  drawFigure(b);
+  const busy = b.step && b.step !== "idle";
+  $("bCal").textContent = busy ? "Cancel" : b.calibrated ? "Calibrate again" : "Calibrate";
+  $("bCal").className = busy ? "danger" : "primary";
+  const step = $("bStep");
+  step.className = "step" + (busy ? " active" : /failed|not started/i.test(b.message || "") || b.warning ? " bad" : "");
+  step.replaceChildren();
+  if (b.countdown != null) {
+    const c = document.createElement("div"); c.className = "count"; c.textContent = Math.ceil(b.countdown);
+    step.append(c);
+  }
+  step.append(document.createTextNode(!busy && b.warning ? b.warning : b.message || "-"));
+  const deg = v => v == null ? "-" : Math.abs(v).toFixed(0) + "°";
+  const side = (v, pos, neg) => v == null ? "-" : `${deg(v)} ${v >= 0 ? pos : neg}`;
+  const dir = d => d ? `${side(d.azimuth, "left", "right")}, ${side(d.elevation, "up", "down")}` : "no data";
+  const boards = b.boards || {};
+  const names = { torso: "Torso (IMU 1)", upper_arm: "Upper arm (IMU 2)", forearm: "Forearm (IMU 3)" };
+  const rows = [["Boards", Object.entries(names).map(([k, n]) => `${n} ${boards[k] ? "ok" : "no data"}`).join(", ")]];
+  if (b.calibrated) {
+    const q = b.quality || {};
+    rows.push(["Calibrated", `${b.calibrated_at || "-"}`],
+      ["Pose accuracy", `upper arm ${deg(q.upper_arm_off_deg)}, forearm ${deg(q.forearm_off_deg)}, ` +
+        `body moved ${deg(q.torso_moved_deg)}`]);
+    if (b.torso) rows.push(["Body turn since calibrating", side(b.torso.turn, "left", "right")],
+      ["Body lean", `${side(b.torso.lean_forward, "forward", "back")}, ${side(b.torso.lean_left, "left", "right")}`]);
+    rows.push(["Upper arm", dir(b.upper_arm)], ["Forearm", dir(b.forearm)],
+      ["Forearm twist", b.forearm && b.forearm.roll != null ? side(b.forearm.roll, "clockwise", "anticlockwise") : "-"],
+      ["Elbow bend", deg(b.elbow)]);
+  }
+  $("bStatus").replaceChildren(...listRows(rows));
 }
 
 async function poll() {
@@ -283,6 +450,7 @@ $("home").onclick = () => post("/api/home");
 $("rest").onclick = () => post("/api/rest");
 $("imu").onclick = () => post("/api/imu");
 // Preview is a toggle: pressing it again during preview ends it.
+$("bCal").onclick = () => post("/api/body", { command: state && state.body && state.body.step && state.body.step !== "idle" ? "cancel" : "calibrate" });
 $("tPreview").onclick = () => post("/api/teleop", { mode: state && state.teleop && state.teleop.mode === "preview" ? "off" : "preview" });
 $("tOn").onclick = () => { if (confirm("Teleop moves the arm with your upper arm. Clear the space around the robot. Start?")) post("/api/teleop", { mode: "on" }); };
 $("tOff").onclick = () => post("/api/teleop", { mode: "off" });

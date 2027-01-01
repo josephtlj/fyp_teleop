@@ -17,16 +17,16 @@ boards --BLE--> host/imu_ble_bridge.py --UDP 127.0.0.1:9870--> fyp_imu_bridge no
 
 | Topic | Type | Content |
 |---|---|---|
-| `/imu/upper_arm` | `sensor_msgs/Imu` | Board 1 orientation, 50 Hz |
-| `/imu/forearm` | `sensor_msgs/Imu` | Board 2 orientation, 50 Hz |
-| `/imu/hand` | `sensor_msgs/Imu` | Board 3 orientation, 50 Hz |
+| `/imu/torso` | `sensor_msgs/Imu` | Board 1 orientation (strapped to the chest or belt), 50 Hz |
+| `/imu/upper_arm` | `sensor_msgs/Imu` | Board 2 orientation (strapped to the upper arm), 50 Hz |
+| `/imu/forearm` | `sensor_msgs/Imu` | Board 3 orientation (strapped to the forearm just above the wrist), 50 Hz |
 | `/imu/status` | `diagnostic_msgs/DiagnosticArray` | Per board: streaming or not, rate, bridge latency, battery, lost packets, 1 Hz |
 
 - Only `orientation` is filled. Angular velocity and linear acceleration are marked unavailable (covariance[0] = -1) until the firmware sends them.
 - `header.stamp` is the host time the sample arrived over BLE. `frame_id` is `imu_<segment>`.
 - Orientation covariance is 0.0012 rad^2 per axis, about (2 deg)^2, from the three-board consistency test.
 - The IMU topics use the sensor data QoS (best effort). Use `--qos-reliability best_effort` with `ros2 topic echo`.
-- Which board is which segment is set in `ros2/fyp_imu_bridge/config/imu_bridge.yaml`.
+- Which board is which segment is set in `ros2/fyp_imu_bridge/config/imu_bridge.yaml`. Until 2027-01-02 board 1 was the upper arm, board 2 the forearm and board 3 the hand. The test results below use that old layout, and the IMU accuracy tests on the robot used board 1 on `/imu/upper_arm` (pass `/imu/torso` to `tools/imu_arm_record.py` to test board 1 now).
 
 ## Running it (on the Pi)
 
@@ -52,7 +52,7 @@ Watch the data (in the container, with `ROS_DOMAIN_ID=62`):
 ```sh
 ros2 topic hz /imu/forearm
 ros2 topic echo /imu/status
-ros2 bag record -o <name> /imu/upper_arm /imu/forearm /imu/hand /imu/status
+ros2 bag record -o <name> /imu/torso /imu/upper_arm /imu/forearm /imu/status
 ```
 
 The container only mounts `~/colcon_ws` and `~/APP_DOFBOT`, so bags recorded there land in `~/colcon_ws`. Move them to `~/fyp_data/bags` afterwards (they are owned by root).

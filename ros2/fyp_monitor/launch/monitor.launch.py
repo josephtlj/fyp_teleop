@@ -28,6 +28,8 @@ def generate_launch_description():
         # Teleop prototype: the upper arm board drives the base and shoulder. Starts in mode off,
         # switched from the Arm Console.
         Node(package="fyp_arm", executable="teleop", output="screen"),
+        # Body model: arm and remote directions relative to the torso, after a two-pose calibration.
+        Node(package="fyp_arm", executable="body", output="screen"),
         # Puts the IMU boards' frames (published by fyp_imu_bridge) 30 cm beside the arm.
         Node(package="tf2_ros", executable="static_transform_publisher", output="screen",
              arguments=["--frame-id", "base_link", "--child-frame-id", "imu_display",

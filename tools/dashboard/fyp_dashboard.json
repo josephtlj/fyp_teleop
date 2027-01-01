@@ -156,7 +156,7 @@
       "followingViewWidth": 30
     },
     "RawMessages!fyp_imu": {
-      "topicPath": "/imu/hand.orientation",
+      "topicPath": "/imu/forearm.orientation",
       "diffEnabled": false,
       "diffMethod": "custom",
       "diffTopicPath": "",

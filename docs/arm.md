@@ -50,9 +50,32 @@ returns the planned targets and duration without moving the arm. Scripts should 
 Limits of the model: link thickness is approximated by spheres of 20 to 30 mm, the arm is not
 checked against itself, and the table is assumed flat at the base's suction cups.
 
+## Body calibration
+
+`fyp_arm/body.py` starts with the arm driver. It reads all three boards and gives the upper arm's and the forearm's directions relative to the torso, so turning round does not move the robot. Nobody needs to measure their arm, and no board needs to be strapped on a particular way round, only firmly:
+
+- **IMU 1, torso:** flat on the breastbone, about a hand's width below the notch at the base of the neck, with a strap around the chest just under the armpits. The breastbone turns with the shoulders (a belt board would miss a twist at the waist), and breathing only tilts it, which the body frame ignores.
+- **IMU 2, upper arm:** on the outer side, 3 to 4 finger-widths above the point of the elbow, between the biceps and triceps, where the bone is closest to the skin. USB toward the elbow, because joint-mode teleop expects that.
+- **IMU 3, forearm:** on the back of the forearm where a watch sits, just above the wrist bone. The end of the forearm turns fully when the forearm twists, so the twist can drive the robot's wrist roll, while bending the wrist does not move the board. Its button (for the gripper, later) is pressed with the other hand.
+
+IMU 3 was first held in the hand like a remote. That measured the hand rather than the forearm, so bending the wrist showed up as forearm movement and could draw the elbow bent further than a real elbow goes. Strapping it to the forearm, as Škulj et al. (2021) and Fu et al. (2021) did, removes that.
+
+Press **Calibrate** in the Arm Console and follow the two poses. Each gets a 10 s countdown, then waits until every board has held still (within 3°) for 1 s, giving up after 6 s:
+
+| Pose | What to do | What it gives |
+|---|---|---|
+| 1 | Stand straight, facing the same way as the robot's front. Straight arm hanging down | From gravity: which board axis runs along the upper arm, which is up on the torso, and (forearm pointing down) which forearm board axis runs along the forearm |
+| 2 | Straight arm forward at shoulder height, palm down. Body still | Forward (where the upper arm points), the torso board's forward axis, the forearm board axis along the forearm again, and zero twist |
+
+The forearm board axis along the forearm is the mean of the two poses. The calibration is refused, and the previous one kept, if the upper arm was more than 25° from straight down in pose 1 or level in pose 2, the two poses disagree by more than 25° on the forearm axis (arm bent in one of them), or the body moved more than 15° between the poses. A good calibration is saved to `~/colcon_ws/fyp_data/body_calibration.json` on the Pi (outside the repo, since it depends on how the boards are strapped) and loaded when the node starts. Redo it whenever a board is strapped on again. It also absorbs any constant heading difference between the boards' compasses. If the chest board later tilts more than 45° from how it was calibrated, the console warns that it has probably moved on its strap.
+
+Directions are in the body frame: x forward from the chest, y to the left, z up, the same axes as the robot's base. The frame turns with the torso about the vertical only, so leaning does not tilt it. The state on `/body/state` (shown in the console) has, for the upper arm and the forearm, the direction, azimuth (positive to the left) and elevation, plus the forearm's twist (zero with the palm down, positive clockwise as you look along it, like a key turned right, undefined within about 25° of straight up or down), the elbow bend (angle between the upper arm and the forearm), and the torso's turn since calibrating and its lean.
+
+The console's 3D view poses a grey mannequin (three.js's Xbot, loaded from the jsDelivr CDN) from these directions, on the robot's right and facing the same way. Its legs and hips are hidden by removing the parts of the mesh that move with them, so the arms stay whole wherever they point, and its waist sits on the grid (1.2 m across in 5 cm squares, lines along forward and sideways), level with the robot's base, so a straight arm can be checked against the lines. A hanging arm passes through the grid. The free arm hangs at the side. If the model cannot be downloaded, a stick figure is drawn instead. It is only a picture: the arm model that turns the directions into a gripper target is the next step. The method follows Škulj et al. (2021), who also calibrate without tools from a few poses (see `docs/literature.md`). The difference is that the forward direction here comes from the arm in pose 2 rather than from turning and bowing the torso.
+
 ## Teleop prototype
 
-`fyp_arm/teleop.py` starts with the arm driver, in mode off. It reads IMU 1 (`/imu/upper_arm`) and works out the upper arm's heading in the horizontal plane and its elevation above the horizontal. When teleop starts, the current poses of both arms become the reference: a heading change turns the base by the same angle, and an elevation change moves the shoulder by the same angle (a higher arm means a smaller shoulder servo angle). Stopping and starting again works like a clutch.
+`fyp_arm/teleop.py` starts with the arm driver, in mode off. It reads the upper arm board (`/imu/upper_arm`, IMU 2 since the body layout, IMU 1 before) and works out the upper arm's heading in the horizontal plane and its elevation above the horizontal. When teleop starts, the current poses of both arms become the reference: a heading change turns the base by the same angle, and an elevation change moves the shoulder by the same angle (a higher arm means a smaller shoulder servo angle). Stopping and starting again works like a clutch.
 
 The Arm Console's Teleop panel switches the mode:
 
@@ -62,7 +85,7 @@ The Arm Console's Teleop panel switches the mode:
 | Teleop on | Targets go to `/arm/servo_command` and through every safety check |
 | Teleop off | Nothing is sent and the arm holds |
 
-Teleop turns itself off when a command is rejected, the stall stop trips, a pose or Hold is requested, or IMU 1's data stops for 0.3 s. Motion is smoothed (0.15 s), limited to 45 deg/s, and the base stays within ±75° of where it started. While the arm points within 15° of straight up or down the base holds, because its heading is not defined there. Gains, signs and limits are ROS parameters of the `teleop` node. Teleop on refuses to start while the base or shoulder is outside the teleop range, so a sagged arm cannot make it jump.
+Teleop turns itself off when a command is rejected, the stall stop trips, a pose or Hold is requested, or the upper arm board's data stops for 0.3 s. Motion is smoothed (0.15 s), limited to 45 deg/s, and the base stays within ±75° of where it started. While the arm points within 15° of straight up or down the base holds, because its heading is not defined there. Gains, signs and limits are ROS parameters of the `teleop` node. Teleop on refuses to start while the base or shoulder is outside the teleop range, so a sagged arm cannot make it jump.
 
 The shoulder servo angle equals the upper link's elevation toward the robot's front (0 is level and forward, 90 is upright, 150 in the rest pose leans back over the electronics board). Raising the arm lowers the servo angle, so from the rest pose the upper link rises toward upright. The same sign tips the link down toward the front once it is past upright.
 

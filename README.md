@@ -37,12 +37,13 @@ fyp_teleop/
 │   ├── filter_compare.py        filter comparison study
 │   └── imu_ble_bridge.py        forwards board data to ROS2 over UDP
 ├── ros2/                        ROS2 packages, built with colcon in the container
-│   ├── fyp_imu_bridge/          publishes /imu/upper_arm, /imu/forearm, /imu/hand, /imu/status
+│   ├── fyp_imu_bridge/          publishes /imu/torso, /imu/upper_arm, /imu/forearm, /imu/status
 │   ├── fyp_arm/                 arm driver and Arm Console (port 8081)
 │   │   ├── fyp_arm/dofbot_bus.py      talks to the arm controller over I2C
 │   │   ├── fyp_arm/arm_driver.py      ROS2 node, web API, calibration
 │   │   ├── fyp_arm/safety.py          speed cap, jump guard, keep-out zones, stall stop
 │   │   ├── fyp_arm/teleop.py          teleop prototype: upper arm board drives base and shoulder
+│   │   ├── fyp_arm/body.py            body calibration: arm and remote directions relative to the torso
 │   │   ├── console/index.html         Arm Console web page
 │   │   ├── config/arm_calibration.yaml  servo zero, direction and limits per joint
 │   │   └── config/safety.yaml         safety limits and keep-out boxes
@@ -66,8 +67,9 @@ fyp_teleop/
 └── docs/
     ├── imu_notes.md             firmware, calibration and test results
     ├── ros2_bridge.md           IMU bridge
-    ├── arm.md                   arm driver, Arm Console, calibration and safety
-    └── dashboard.md             live dashboard
+    ├── arm.md                   arm driver, Arm Console, calibration, safety and body calibration
+    ├── dashboard.md             live dashboard
+    └── literature.md            papers behind the teleop design and the evaluation plan
 ```
 
 ## Notes

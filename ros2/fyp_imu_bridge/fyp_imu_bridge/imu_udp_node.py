@@ -41,7 +41,7 @@ class ImuUdpNode(Node):
     def __init__(self):
         super().__init__("imu_udp_node")
         self.port = self.declare_parameter("port", 9870).value
-        self.segments = self.declare_parameter("segments", ["upper_arm", "forearm", "hand"]).value
+        self.segments = self.declare_parameter("segments", ["torso", "upper_arm", "forearm"]).value
         self.variance = self.declare_parameter("orientation_variance", 0.0012).value
         self.stale_after = self.declare_parameter("stale_after_s", 0.5).value
         self.publish_tf = self.declare_parameter("publish_tf", True).value
@@ -106,7 +106,7 @@ class ImuUdpNode(Node):
             tf.header.stamp = imu.header.stamp
             tf.header.frame_id = self.tf_parent
             tf.child_frame_id = imu.header.frame_id
-            # Board 1 on top, so the stack reads upper arm, forearm, hand from top to bottom.
+            # Board 1 on top, so the stack reads in board order from top to bottom.
             tf.transform.translation.z = self.tf_spacing * (len(self.segments) - board)
             tf.transform.rotation = imu.orientation
             self.tf_pub.sendTransform(tf)

@@ -11,6 +11,8 @@ Topics:
                        teleop command is rejected, the stall stop trips, or a pose or Hold is requested
   /teleop/limits       std_msgs/String out, JSON joint limits for the teleop node, every second
   /teleop/status       std_msgs/String in, JSON status from the teleop node, shown in the Arm Console
+  /body/command        std_msgs/String out, calibrate or cancel for the body node
+  /body/state          std_msgs/String in, JSON state of the body node, shown in the Arm Console
 Services:
   /arm/set_torque (std_srvs/SetBool), /arm/home, /arm/rest, /arm/hold (std_srvs/Trigger)
 The Arm Console web page and its JSON API are served on http_port (default 8081).
@@ -175,6 +177,10 @@ class ArmDriver(Node):
         self.teleop_pub = self.create_publisher(String, "/teleop/mode", 10)
         self.limits_pub = self.create_publisher(String, "/teleop/limits", 10)
         self.create_subscription(String, "/teleop/status", self.on_teleop_status, 10)
+        self.body = {"calibrated": False, "message": "Body node not running"}
+        self.body_seen = 0.0
+        self.body_pub = self.create_publisher(String, "/body/command", 10)
+        self.create_subscription(String, "/body/state", self.on_body_state, 10)
         self.create_timer(1.0, self.publish_limits)
         self.create_service(SetBool, "/arm/set_torque", self.srv_torque)
         self.create_service(Trigger, "/arm/home", lambda req, res: self.srv_trigger(res, self.home))
@@ -252,6 +258,15 @@ class ArmDriver(Node):
     def on_teleop_status(self, msg):
         self.teleop = json.loads(msg.data)
         self.teleop_seen = time.monotonic()
+
+    def on_body_state(self, msg):
+        self.body = json.loads(msg.data)
+        self.body_seen = time.monotonic()
+
+    def body_command(self, command):
+        msg = String()
+        msg.data = command
+        self.body_pub.publish(msg)
 
     def publish_limits(self):
         msg = String()
@@ -483,6 +498,8 @@ class ArmDriver(Node):
             target = dict(self.target)
         teleop = self.teleop if time.monotonic() - self.teleop_seen < 2.0 else \
             {"mode": "off", "message": "Teleop node not running"}
+        body = self.body if time.monotonic() - self.body_seen < 2.0 else \
+            {"calibrated": False, "message": "Body node not running"}
         ghost = None
         if teleop.get("mode") in ("preview", "on") and teleop.get("targets"):
             # The pose teleop is asking for, drawn as a ghost arm over the real one.
@@ -498,7 +515,7 @@ class ArmDriver(Node):
             "servos": [{"servo": s, "role": ROLES[s], **self.calib.joints[s],
                         "deg": measured.get(s), "target": target.get(s)} for s in SERVOS],
             "joints": pos, "rest_deg": self.calib.rest, "imu_deg": self.calib.imu_pose,
-            "teleop": teleop, "teleop_joints": ghost,
+            "teleop": teleop, "teleop_joints": ghost, "body": body,
         }
 
     def destroy_node(self):
@@ -576,6 +593,18 @@ def make_handler(node):
                     return "Teleop off, holding"
                 return {"off": "Teleop off", "preview": "Teleop preview requested",
                         "on": "Teleop on requested"}[mode]
+            if path == "/api/body":
+                command = body["command"]
+                if command not in ("calibrate", "cancel"):
+                    raise ValueError(f"unknown body command {command}")
+                if command == "calibrate" and (node.teleop or {}).get("mode") in ("preview", "on"):
+                    # The calibration poses would otherwise drive the arm.
+                    was_live = node.teleop.get("mode") == "on"
+                    node.set_teleop("off")
+                    if was_live:
+                        node.hold()
+                node.body_command(command)
+                return "Calibration requested" if command == "calibrate" else "Calibration cancelled"
             if path == "/api/calibration":
                 j = c.joints[int(body["servo"])]
                 for key in ("zero_deg", "direction", "scale", "min_deg", "max_deg"):

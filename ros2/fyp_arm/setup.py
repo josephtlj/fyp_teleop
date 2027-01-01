@@ -24,6 +24,7 @@ setup(
         "console_scripts": [
             "arm_driver = fyp_arm.arm_driver:main",
             "teleop = fyp_arm.teleop:main",
+            "body = fyp_arm.body:main",
         ],
     },
 )
