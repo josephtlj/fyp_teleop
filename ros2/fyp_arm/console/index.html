@@ -46,6 +46,7 @@ li{margin:3px 0}
 a{color:var(--acc)}
 .speed{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
 .speed input{width:120px;margin:0}
+select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);border-radius:7px;background:transparent;color:var(--ink)}
 .step{border:1px solid var(--rule);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
 .step.active{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent)}
 .step .count{font-size:28px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums}
@@ -92,15 +93,24 @@ a{color:var(--acc)}
     <div class="step" id="bStep">-</div>
     <ul class="readings" id="bStatus"></ul>
 
-    <h2>Teleop (prototype)</h2>
-    <p class="sub">The upper arm board (IMU 2) drives the base (swing your arm left and right) and the shoulder
-      (raise and lower it). Strap it with the USB port toward your elbow, point your arm comfortably forward,
-      then start. <b>Preview</b> moves only the translucent blue ghost arm in the 3D view, starting from the real
-      (grey) arm's pose, so you can check the response before the real arm moves.</p>
+    <h2>Teleop</h2>
+    <p class="sub"><b>Task space</b>: the gripper follows your wrist like a crane hook, moving 0.4 times as far in
+      the same directions, and twisting your forearm turns the wrist roll. It needs the body calibration. Pressing
+      <b>Preview</b> puts the gripper at a ready point in front of the robot, and from there it follows how your wrist
+      moves, so start from any comfortable pose. The orange ball is where your wrist is asking the gripper to go: when
+      the blue ghost arm cannot reach it, the ghost stops at the nearest point it can reach. The teal shell is everywhere
+      task space can put the gripping point, within every joint's limits, above the table margin and clear of the base. <b>Joint mode</b> is the
+      first prototype: the upper arm board swings the base and raises the shoulder. Only the translucent blue ghost
+      moves. Live teleop is switched off for now.</p>
     <div class="bar">
-      <button id="tPreview">Preview</button>
-      <button class="primary" id="tOn">Teleop on</button>
+      <select id="tMap" title="How your arm drives the robot">
+        <option value="task">Task space</option>
+        <option value="joint">Joint mode</option>
+      </select>
+      <button class="primary" id="tPreview">Preview</button>
+      <button id="tOn" disabled title="Switched off for now: only Preview is available">Teleop on</button>
       <button class="danger" id="tOff">Teleop off</button>
+      <label class="speed"><input type="checkbox" id="reach" checked> Show reach</label>
     </div>
     <ul class="readings" id="tStatus"><li><span class="k">Status</span><span class="v">unknown</span></li></ul>
 
@@ -290,6 +300,41 @@ function drawFigure(b) {
   aim("RightArm", b.upper_arm ? toThree(b.upper_arm.dir) : down);
   aim("RightForeArm", b.forearm ? toThree(b.forearm.dir) : b.upper_arm ? toThree(b.upper_arm.dir) : down);
 }
+const target = new THREE.Mesh(new THREE.SphereGeometry(0.008, 16, 12),
+  new THREE.MeshStandardMaterial({ color: 0xe8743b, emissive: 0x7a3010 }));
+target.visible = false; scene.add(target);
+
+// Reach: the outline of where task space can put the gripping point in the arm's vertical plane (from the
+// teleop node), spun around the base over the base's range into a translucent shell with end caps.
+let reach = null, reachKey = "";
+function buildReach(w) {
+  if (reach) scene.remove(reach);
+  const g = new THREE.Group();
+  const pts = w.profile.map(([r, z]) => new THREE.Vector2(r, z));
+  const y0 = THREE.MathUtils.degToRad(w.yaw_deg[0]), y1 = THREE.MathUtils.degToRad(w.yaw_deg[1]);
+  const fill = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false });
+  const edge = new THREE.LineBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.55 });
+  // A lathe turns its profile from +z toward +x, so base angle a (from the robot's front toward its left) is pi/2 + a.
+  g.add(new THREE.Mesh(new THREE.LatheGeometry([...pts, pts[0]], 64, Math.PI / 2 + y0, y1 - y0), fill));
+  const outline = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p.x, p.y, 0)));
+  for (const a of [y0, y1]) {
+    const cap = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(pts)), fill); cap.rotation.y = a; g.add(cap);
+  }
+  for (const a of [y0, 0, y1]) { const l = new THREE.LineLoop(outline, edge); l.rotation.y = a; g.add(l); }
+  g.visible = $("reach").checked;
+  scene.add(g);
+  reach = g;
+}
+async function loadReach() {
+  try {
+    const w = await (await fetch("/api/workspace")).json();
+    const key = JSON.stringify(w);
+    if (w.profile && key !== reachKey) { reachKey = key; buildReach(w); }
+  } catch (e) {}
+  setTimeout(loadReach, reach ? 30000 : 3000);  // picks up a changed calibration within half a minute
+}
+loadReach();
+$("reach").onchange = e => { if (reach) reach.visible = e.target.checked; };
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
 // Joint controls ---------------------------------------------------------------------------
@@ -370,23 +415,35 @@ function render(s) {
   renderBody(s.body || {});
   const t = s.teleop || {};
   const f = (v) => v == null ? "-" : v.toFixed(1) + "°";
+  const cm = v => (v * 100).toFixed(1);
+  const xyz = p => p ? `${cm(p[0])} forward, ${cm(p[1])} left, ${cm(p[2])} up (cm)` : "-";
+  const task = t.mode !== "off" && t.active === "task" ? t.task : null;
   const rows = [
     ["Mode", t.mode === "on" ? "ON (the robot follows)" : t.mode === "preview" ? "Preview (ghost only)" : "Off"],
     ["Message", t.message || "-"],
-    ["IMU 2", t.board_ok === false ? "no data" : t.imu_age_ms != null ? `data ${t.imu_age_ms} ms old` : "-"],
-    ["Arm heading", f(t.heading)],
-    ["Arm elevation", f(t.elevation)],
   ];
-  if (t.targets) rows.push(
+  if (t.mode === "off" || t.active === "task") rows.push(["Body data", t.body_ok ? "ok" : "not ready (calibrate first)"]);
+  if (t.mode === "off" || t.active === "joint") rows.push(
+    ["IMU 2", t.board_ok === false ? "no data" : t.imu_age_ms != null ? `data ${t.imu_age_ms} ms old` : "-"]);
+  if (task) rows.push(
+    ["Wrist moved", xyz(task.wrist_moved)],
+    ["Gripper target", xyz(task.target)],
+    ["Gripper reaches", task.moved ? `out of reach by ${task.miss_mm} mm, stopped at the nearest point` : "yes"],
+    ["Gripper tilt", `${f(task.pitch)} (0 is level)`]);
+  if (t.mode !== "off" && t.active === "joint") rows.push(
     ["Swing since start", f(t.heading_change)],
-    ["Raise since start", f(t.elevation_change)],
-    ["Base target", f(t.targets["1"])],
-    ["Shoulder target", f(t.targets["2"])]);
+    ["Raise since start", f(t.elevation_change)]);
+  if (t.targets) rows.push(["Servo targets", ["1", "2", "3", "4", "5"].filter(k => k in t.targets)
+    .map(k => `${k}: ${t.targets[k].toFixed(0)}`).join(", ")]);
   $("tStatus").replaceChildren(...listRows(rows));
   $("tPreview").textContent = t.mode === "preview" ? "Stop preview" : "Preview";
-  $("tPreview").className = t.mode === "preview" ? "primary" : "";
   $("tPreview").disabled = t.mode === "on";
+  $("tOn").disabled = !t.allow_live || t.mode === "on";
   $("tStatus").className = "readings" + (t.mode === "on" ? " on" : "");
+  if (document.activeElement !== $("tMap") && t.mapping) $("tMap").value = t.mapping;
+  // Orange ball at the gripper target, drawn in the robot's frame.
+  target.visible = !!task;
+  if (task) target.position.copy(toThree(task.target));
 }
 
 function listRows(rows) {
@@ -439,7 +496,7 @@ async function poll() {
   } catch (e) {
     $("conn").textContent = "Pi not reachable"; $("conn").className = "pill bad";
   }
-  setTimeout(poll, 66);
+  setTimeout(poll, 33);  // about 30 times a second, so the ghost keeps up with the operator
 }
 poll();
 
@@ -451,8 +508,9 @@ $("rest").onclick = () => post("/api/rest");
 $("imu").onclick = () => post("/api/imu");
 // Preview is a toggle: pressing it again during preview ends it.
 $("bCal").onclick = () => post("/api/body", { command: state && state.body && state.body.step && state.body.step !== "idle" ? "cancel" : "calibrate" });
-$("tPreview").onclick = () => post("/api/teleop", { mode: state && state.teleop && state.teleop.mode === "preview" ? "off" : "preview" });
-$("tOn").onclick = () => { if (confirm("Teleop moves the arm with your upper arm. Clear the space around the robot. Start?")) post("/api/teleop", { mode: "on" }); };
+$("tPreview").onclick = () => post("/api/teleop", state && state.teleop && state.teleop.mode === "preview"
+  ? { mode: "off" } : { mode: "preview", mapping: $("tMap").value });
+$("tOn").onclick = () => { if (confirm("Teleop moves the real arm with your arm. Clear the space around the robot. Start?")) post("/api/teleop", { mode: "on", mapping: $("tMap").value }); };
 $("tOff").onclick = () => post("/api/teleop", { mode: "off" });
 $("zeroAll").onclick = () => post("/api/calibration/zero_here", { servos: [1, 2, 3, 4, 5] });
 $("save").onclick = () => post("/api/calibration/save");

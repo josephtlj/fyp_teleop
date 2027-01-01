@@ -20,7 +20,7 @@ z up, the same axes as the robot's base. The frame turns with the torso about th
 turning round moves nothing, and leaning does not tilt it (up stays up).
 
 Commands on /body/command (std_msgs/String): calibrate, cancel.
-State on /body/state (std_msgs/String, JSON) twenty times a second, with a warning if the chest
+State on /body/state (std_msgs/String, JSON) fifty times a second, with a warning if the chest
 board tilts far from how it was calibrated, which usually means it has moved on its strap.
 The calibration is saved to calibration_file and loaded at start, so a restart keeps it. Redo it
 whenever a board is strapped on again.
@@ -177,7 +177,7 @@ class Body(Node):
             self.create_subscription(Imu, self.topics[s], lambda m, s=s: self.on_imu(s, m), qos_profile_sensor_data)
         self.create_subscription(String, "/body/command", self.on_command, 10)
         self.state_pub = self.create_publisher(String, "/body/state", 10)
-        self.create_timer(0.05, self.tick)
+        self.create_timer(0.02, self.tick)
 
     def load(self):
         try:

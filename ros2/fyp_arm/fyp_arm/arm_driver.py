@@ -7,10 +7,12 @@ Topics:
   /arm/status          diagnostic_msgs/DiagnosticArray at 1 Hz
   /arm/joint_command   sensor_msgs/JointState in, target URDF joint angles in rad (any subset)
   /arm/servo_command   sensor_msgs/JointState in, target servo angles in degrees (servo1 to servo6)
-  /teleop/mode         std_msgs/String out, off/preview/on for the teleop node. Set to off whenever a
+  /teleop/mode         std_msgs/String out, off/preview/on for the teleop node, with :task or :joint to
+                       choose the mapping when starting (preview:task). Set to off whenever a
                        teleop command is rejected, the stall stop trips, or a pose or Hold is requested
   /teleop/limits       std_msgs/String out, JSON joint limits for the teleop node, every second
   /teleop/status       std_msgs/String in, JSON status from the teleop node, shown in the Arm Console
+  /teleop/workspace    std_msgs/String in, JSON outline of task space's reach, served on /api/workspace
   /body/command        std_msgs/String out, calibrate or cancel for the body node
   /body/state          std_msgs/String in, JSON state of the body node, shown in the Arm Console
 Services:
@@ -34,6 +36,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
@@ -177,6 +180,9 @@ class ArmDriver(Node):
         self.teleop_pub = self.create_publisher(String, "/teleop/mode", 10)
         self.limits_pub = self.create_publisher(String, "/teleop/limits", 10)
         self.create_subscription(String, "/teleop/status", self.on_teleop_status, 10)
+        self.workspace = None
+        self.create_subscription(String, "/teleop/workspace", self.on_workspace,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.body = {"calibrated": False, "message": "Body node not running"}
         self.body_seen = 0.0
         self.body_pub = self.create_publisher(String, "/body/command", 10)
@@ -258,6 +264,9 @@ class ArmDriver(Node):
     def on_teleop_status(self, msg):
         self.teleop = json.loads(msg.data)
         self.teleop_seen = time.monotonic()
+
+    def on_workspace(self, msg):
+        self.workspace = json.loads(msg.data)
 
     def on_body_state(self, msg):
         self.body = json.loads(msg.data)
@@ -545,6 +554,8 @@ def make_handler(node):
             path = self.path.split("?")[0]
             if path == "/api/state":
                 return self.send(200, node.state())
+            if path == "/api/workspace":
+                return self.send(200, node.workspace or {})
             root, rel = (node.model_dir, path[len("/model/"):]) if path.startswith("/model/") \
                 else (node.console_dir, path.lstrip("/") or "index.html")
             full = os.path.realpath(os.path.join(root, rel))
@@ -582,10 +593,13 @@ def make_handler(node):
                 mode = body["mode"]
                 if mode not in ("off", "preview", "on"):
                     raise ValueError(f"unknown teleop mode {mode}")
+                if mode == "on" and not node.teleop.get("allow_live"):
+                    raise ValueError("Live teleop is switched off for now, only Preview is available")
                 if mode == "on" and not node.torque:
                     raise ValueError("Turn torque on first")
+                mapping = body.get("mapping")
                 was_live = (node.teleop or {}).get("mode") == "on"
-                node.set_teleop(mode)
+                node.set_teleop(f"{mode}:{mapping}" if mode != "off" and mapping in ("task", "joint") else mode)
                 if mode == "off" and was_live:
                     # Only live teleop moved the arm. Ending a preview sends nothing to the servos,
                     # because a hold command switches them on.

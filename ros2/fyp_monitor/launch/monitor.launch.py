@@ -25,9 +25,10 @@ def generate_launch_description():
         # The calibration file lives in the source tree so the console's edits survive rebuilds.
         Node(package="fyp_arm", executable="arm_driver", output="screen",
              parameters=[{"calibration_file": CALIBRATION, "safety_file": SAFETY}]),
-        # Teleop prototype: the upper arm board drives the base and shoulder. Starts in mode off,
-        # switched from the Arm Console.
-        Node(package="fyp_arm", executable="teleop", output="screen"),
+        # Teleop: task space (the gripper follows the operator's wrist) or joint mode. Starts in mode
+        # off, switched from the Arm Console. Live teleop stays refused while allow_live is false.
+        Node(package="fyp_arm", executable="teleop", output="screen",
+             parameters=[{"calibration_file": CALIBRATION}]),
         # Body model: arm and remote directions relative to the torso, after a two-pose calibration.
         Node(package="fyp_arm", executable="body", output="screen"),
         # Puts the IMU boards' frames (published by fyp_imu_bridge) 30 cm beside the arm.
