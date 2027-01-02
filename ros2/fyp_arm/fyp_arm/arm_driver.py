@@ -44,6 +44,12 @@ from std_srvs.srv import SetBool, Trigger
 from fyp_arm.dofbot_bus import DofbotBus, in_range
 from fyp_arm.safety import Safety
 
+# IMU board of each body segment, as in fyp_imu_bridge's config, and the folder shared with the Pi host
+# where the IMU bridge picks up commands for each board and leaves gyro recalibration results.
+BOARDS = {"torso": 1, "upper_arm": 2, "forearm": 3}
+SHARED_DATA = "/root/colcon_ws/fyp_data"
+GYROCAL_S = 10.0  # how long the boards measure during a gyro recalibration
+
 SERVOS = range(1, 7)
 ARM_SERVOS = range(1, 6)
 ROLES = {1: "Base rotation", 2: "Shoulder", 3: "Elbow", 4: "Wrist pitch", 5: "Wrist roll", 6: "Gripper"}
@@ -186,6 +192,7 @@ class ArmDriver(Node):
         self.body = {"calibrated": False, "message": "Body node not running"}
         self.body_seen = 0.0
         self.body_pub = self.create_publisher(String, "/body/command", 10)
+        self.gyrocal_sent = {}  # board: time the last gyro recalibration was asked for
         self.create_subscription(String, "/body/state", self.on_body_state, 10)
         self.create_timer(1.0, self.publish_limits)
         self.create_service(SetBool, "/arm/set_torque", self.srv_torque)
@@ -276,6 +283,34 @@ class ArmDriver(Node):
         msg = String()
         msg.data = command
         self.body_pub.publish(msg)
+
+    def gyrocal(self, segment):
+        """Asks a board to measure its gyro offset again. It must lie still for GYROCAL_S."""
+        board = BOARDS[segment]
+        os.makedirs(SHARED_DATA, exist_ok=True)
+        with open(os.path.join(SHARED_DATA, f"imu_cmd_{board}"), "a") as f:
+            f.write("gyrocal\n")
+        self.gyrocal_sent[board] = time.time()
+        return f"Recalibrating the gyro of IMU {board}: keep it lying still for {GYROCAL_S:.0f} s"
+
+    def gyrocal_state(self):
+        """Per board: recalibrating (asked for in the last GYROCAL_S plus a margin, no result yet), or the
+        result of the last recalibration if it came in the last two minutes."""
+        out, now = {}, time.time()
+        for segment, board in BOARDS.items():
+            try:
+                with open(os.path.join(SHARED_DATA, f"imu_gyrocal_{board}.json")) as f:
+                    result = json.load(f)
+            except (OSError, ValueError):
+                result = None
+            sent = self.gyrocal_sent.get(board, 0.0)
+            if result and result["t"] < sent:
+                result = None  # from before the latest request
+            if result and now - result["t"] < 120:
+                out[segment] = result
+            elif now - sent < GYROCAL_S + 8:
+                out[segment] = {"running": True, "left_s": max(0, round(sent + GYROCAL_S + 1 - now))}
+        return out
 
     def publish_limits(self):
         msg = String()
@@ -524,7 +559,7 @@ class ArmDriver(Node):
             "servos": [{"servo": s, "role": ROLES[s], **self.calib.joints[s],
                         "deg": measured.get(s), "target": target.get(s)} for s in SERVOS],
             "joints": pos, "rest_deg": self.calib.rest, "imu_deg": self.calib.imu_pose,
-            "teleop": teleop, "teleop_joints": ghost, "body": body,
+            "teleop": teleop, "teleop_joints": ghost, "body": body, "gyrocal": self.gyrocal_state(),
         }
 
     def destroy_node(self):
@@ -619,6 +654,10 @@ def make_handler(node):
                         node.hold()
                 node.body_command(command)
                 return "Calibration requested" if command == "calibrate" else "Calibration cancelled"
+            if path == "/api/gyrocal":
+                if body.get("board") not in BOARDS:
+                    raise ValueError(f"unknown board {body.get('board')}")
+                return node.gyrocal(body["board"])
             if path == "/api/calibration":
                 j = c.joints[int(body["servo"])]
                 for key in ("zero_deg", "direction", "scale", "min_deg", "max_deg"):

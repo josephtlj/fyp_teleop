@@ -29,6 +29,10 @@ FIELD_PERIOD_S = 0.25
 # Lines written to this file (one per command, {id} is the board number) are sent to that board and
 # the file is removed, so commands can be sent while the bridge runs: echo kick,30 > ~/fyp_data/imu_cmd_1
 COMMAND_FILE = os.path.expanduser("~/fyp_data/imu_cmd_{id}")
+# The same in the folder the ROS2 container shares (/root/colcon_ws/fyp_data there), so the Arm Console can
+# send commands too. Gyro recalibration results are written beside it for the console to show.
+SHARED_COMMAND_FILE = os.path.expanduser("~/colcon_ws/fyp_data/imu_cmd_{id}")
+GYROCAL_RESULT = os.path.expanduser("~/colcon_ws/fyp_data/imu_gyrocal_{id}.json")
 RECONNECT_DELAY_S = 2.0
 SILENCE_LIMIT_S = 3.0  # a connected board that sends nothing for this long counts as dropped
 WATCH_PERIOD_S = 0.25
@@ -90,9 +94,11 @@ class Board:
         elif parts[0] == "mag" and len(parts) == 2:
             log.info(f"{self.name}: magnetometer {parts[1]}")
         elif parts[0] == "gyrocal" and len(parts) == 5:
+            self.write_gyrocal(t, parts)
             log.info(f"{self.name}: gyro offset {parts[1]}, {parts[2]}, {parts[3]} deg/s "
                      f"(readings varied by {parts[4]} deg/s)")
         elif parts[0] == "gyrocal" and len(parts) == 3:
+            self.write_gyrocal(t, parts)
             log.info(f"{self.name}: gyro recalibration refused, the board moved "
                      f"(readings varied by {parts[2]} deg/s)")
         elif len(parts) == 5:
@@ -104,6 +110,17 @@ class Board:
             self.received += 1
             self.send({"type": "imu", "board": self.id, "seq": seq, "t": t,
                        "q": [float(v) for v in parts[1:]]})
+
+    def write_gyrocal(self, t, parts):
+        result = {"t": t, "board": self.id, "ok": len(parts) == 5, "sd_dps": float(parts[-1])}
+        if len(parts) == 5:
+            result["offset_dps"] = [float(v) for v in parts[1:4]]
+        try:
+            os.makedirs(os.path.dirname(GYROCAL_RESULT), exist_ok=True)
+            with open(GYROCAL_RESULT.format(id=self.id), "w") as f:
+                json.dump(result, f)
+        except OSError as e:
+            log.info(f"{self.name}: could not save the gyro recalibration result: {e}")
 
     def send_status(self):
         self.send({"type": "status", "board": self.id, "connected": self.connected,
@@ -156,8 +173,9 @@ async def run_board(board, connect_lock, stopping, commands):
                 if time.time() >= next_battery:
                     await client.write_gatt_char(NUS_RX, b"bat?\n")
                     next_battery = time.time() + BATTERY_PERIOD_S
-                path = COMMAND_FILE.format(id=board.id)
-                if os.path.exists(path):
+                for path in (COMMAND_FILE.format(id=board.id), SHARED_COMMAND_FILE.format(id=board.id)):
+                    if not os.path.exists(path):
+                        continue
                     with open(path) as f:
                         lines = [line.strip() for line in f if line.strip()]
                     os.remove(path)

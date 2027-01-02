@@ -5,11 +5,14 @@ the forearm just above the wrist (board 3). A two-pose calibration works out how
 the body, so the boards can be strapped on any way round and nobody needs to measure their arm:
   pose 1  stand straight, straight arm hanging down
   pose 2  straight arm forward at shoulder height, palm down
+  pose 3  hand on the belly button as if holding a joystick there
 Pose 1 gives, from gravity alone, which board axis runs along the upper arm and which points up on
 the torso. Pose 2 gives the forward direction (where the upper arm points) and the torso board's
 forward axis. In both poses the forearm is in line with the upper arm, so the two poses give which
 forearm board axis runs along the forearm, and pose 2 gives zero twist (palm down). The calibration
-also absorbs any constant heading difference between the boards' compasses.
+also absorbs any constant heading difference between the boards' compasses. Pose 3 is measured with the
+calibration from poses 1 and 2 and saved as the joystick pose: the upper arm and forearm directions and
+the forearm twist there. Task-space teleop puts the gripper at its ready point when the hand is there.
 
 The forearm board sits above the wrist rather than in the hand, so bending the wrist does not move
 it (a board held in the hand let wrist bends show up as impossible elbow angles), while twisting the
@@ -21,7 +24,10 @@ turning round moves nothing, and leaning does not tilt it (up stays up).
 
 Commands on /body/command (std_msgs/String): calibrate, cancel.
 State on /body/state (std_msgs/String, JSON) fifty times a second, with a warning if the chest
-board tilts far from how it was calibrated, which usually means it has moved on its strap.
+board tilts far from how it was calibrated, which usually means it has moved on its strap, or if a
+board seems to be drifting: turning steadily about the same axis for several seconds while the other
+two are still. That is a gyro offset measured while the board was moving (each board measures it when
+switched on), and the cure is a gyro recalibration with the board lying still.
 The calibration is saved to calibration_file and loaded at start, so a restart keeps it. Redo it
 whenever a board is strapped on again.
 """
@@ -51,6 +57,9 @@ STEPS = {
     "pose2": "Pose 2: raise your straight arm forward to shoulder height, palm facing down. Keep your "
              "body still.",
     "hold2": "Pose 2: hold still",
+    "pose3": "Pose 3: put your hand on your belly button as if holding a joystick there: upper arm "
+             "relaxed at your side, elbow bent, wrist straight. Keep your body still.",
+    "hold3": "Pose 3: hold still",
 }
 
 
@@ -85,6 +94,23 @@ def into_board(q, v):
 def q_angle(a, b):
     """Angle in degrees between two orientations."""
     return math.degrees(2 * math.acos(min(1.0, abs(dot(a, b)))))
+
+
+def qmul(a, b):
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return (w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2)
+
+
+def turned(qa, qb):
+    """The rotation from orientation qa to qb as a vector in world coordinates, its length in degrees."""
+    d = qmul(qb, conj(qa))
+    if d[0] < 0:
+        d = tuple(-v for v in d)
+    angle = 2 * math.degrees(math.acos(min(1.0, d[0])))
+    s = math.sqrt(max(1e-12, 1.0 - d[0] * d[0]))
+    return tuple(v / s * angle for v in d[1:]) if angle > 1e-3 else (0.0, 0.0, 0.0)
 
 
 def q_mean(qs):
@@ -151,6 +177,33 @@ def solve(p1, p2, max_off_deg=25.0, max_torso_deg=15.0):
             "forward_heading": forward, "quality": quality, "layout": "forearm"}, []
 
 
+def directions(cal, qt, qu, qf):
+    """Upper arm and forearm directions in the body frame, and the forearm twist (deg, None when the
+    forearm points nearly straight up or down), from one orientation of each board."""
+    f = qrot(qt, cal["torso_forward"])
+    turn = -heading(f)
+    up_arm = yaw(qrot(qu, cal["upper_arm_axis"]), turn)
+    h = qrot(qf, cal["forearm_axis"])
+    roll = None
+    ref = flatten(UP, h) if abs(h[2]) < 0.9 else None
+    if ref is not None:
+        face = flatten(qrot(qf, cal["forearm_up"]), h)
+        roll = math.degrees(math.atan2(dot(cross(ref, face), h), dot(ref, face)))
+    return up_arm, yaw(h, turn), roll
+
+
+def joystick(cal, p3):
+    """The joystick pose from pose 3, or (None, problem) if it does not look like one."""
+    up_arm, forearm, roll = directions(cal, p3["torso"], p3["upper_arm"], p3["forearm"])
+    bend = math.degrees(math.acos(max(-1.0, min(1.0, dot(up_arm, forearm)))))
+    if not 40.0 <= bend <= 140.0 or abs(elevation(forearm)) > 45.0:
+        return None, (f"Pose 3 did not look like a joystick pose (elbow bent {bend:.0f} degrees, forearm "
+                      f"{elevation(forearm):.0f} degrees from level). Bend your elbow and keep your forearm "
+                      "roughly level")
+    return {"upper_arm": [round(v, 4) for v in up_arm], "forearm": [round(v, 4) for v in forearm],
+            "roll": None if roll is None else round(roll, 1), "elbow": round(bend, 1)}, None
+
+
 class Body(Node):
     def __init__(self):
         super().__init__("body")
@@ -163,6 +216,10 @@ class Body(Node):
         self.timeout_s = p("capture_timeout_s", 6.0).value  # give up if a pose is not held still by then
         self.stale_s = p("stale_s", 0.3).value
         self.tilt_warn = p("tilt_warn_deg", 45.0).value  # chest board tilt that suggests it has moved
+        self.drift_min = p("drift_min_dps", 2.5).value  # steady turning faster than this counts as drift
+        self.drift = {}  # board: consecutive checks that looked like drift
+        self.drift_rate = {}
+        self.next_drift_check = 0.0
 
         self.samples = {s: deque(maxlen=250) for s in SEGMENTS}  # (receive time, quaternion)
         self.cal = self.load()
@@ -183,8 +240,8 @@ class Body(Node):
         try:
             with open(self.cal_file) as f:
                 cal = json.load(f)
-            if cal.get("layout") != "forearm":
-                return None  # made when board 3 was held in the hand
+            if cal.get("layout") != "forearm" or "joystick" not in cal:
+                return None  # made when board 3 was held in the hand, or before the joystick pose
             self.get_logger().info(f"loaded body calibration from {self.cal_file}")
             return cal
         except (OSError, ValueError):
@@ -227,6 +284,44 @@ class Body(Node):
         self.step_until = time.monotonic() + seconds
         self.message = STEPS[step]
 
+    def check_drift(self, now, window=4):
+        """Every half second: looks for a board turning steadily (each of the last window seconds by a
+        similar amount about a similar axis, faster than drift_min) while the other boards are still."""
+        if now < self.next_drift_check:
+            return
+        self.next_drift_check = now + 0.5
+        steps = {}
+        for s in SEGMENTS:
+            buf = list(self.samples[s])
+            if not buf or now - buf[-1][0] > self.stale_s or now - buf[0][0] < window:
+                steps[s] = None
+                continue
+            marks = []
+            for k in range(window, -1, -1):
+                marks.append(min(buf, key=lambda x: abs(x[0] - (now - k)))[1])
+            steps[s] = [turned(a, b) for a, b in zip(marks, marks[1:])]
+        for s in SEGMENTS:
+            v = steps[s]
+            others = [steps[o] for o in SEGMENTS if o != s]
+            steady = False
+            if v is not None and all(o is not None for o in others):
+                rates = [math.sqrt(dot(r, r)) for r in v]
+                mean = tuple(sum(r[i] for r in v) / len(v) for i in range(3))
+                size = math.sqrt(dot(mean, mean))
+                aligned = size > 0 and all(dot(r, mean) / (math.sqrt(dot(r, r)) * size + 1e-9) > 0.85 for r in v)
+                still = all(math.sqrt(dot(r, r)) < 1.5 for o in others for r in o)
+                steady = min(rates) > self.drift_min and max(rates) < 1.6 * min(rates) and aligned and still
+                if steady:
+                    self.drift_rate[s] = sum(rates) / len(rates)
+            self.drift[s] = self.drift.get(s, 0) + 1 if steady else 0
+
+    def drifting(self):
+        """(board, deg/s) of a board that has looked like it is drifting for two seconds, or None."""
+        for s in SEGMENTS:
+            if self.drift.get(s, 0) >= 4:
+                return s, self.drift_rate[s]
+        return None
+
     def held(self, now):
         """Mean orientation of every board over the last hold_s, or a reason it is not ready."""
         means = {}
@@ -237,15 +332,18 @@ class Body(Node):
             m = q_mean(qs)
             wobble = max(q_angle(m, q) for q in qs)
             if wobble > self.still_deg:
-                return None, f"the {NAMES[s]} board is still moving, by {wobble:.0f} degrees"
+                why = f"the {NAMES[s]} board is still moving, by {wobble:.0f} degrees"
+                if self.drifting() and self.drifting()[0] == s:
+                    why += ". If you are holding still, its gyro is drifting: see the warning about recalibrating it"
+                return None, why
             means[s] = m
         return means, None
 
     def calibrate_step(self, now):
-        if self.step in ("pose1", "pose2") and now >= self.step_until:
+        if self.step in ("pose1", "pose2", "pose3") and now >= self.step_until:
             self.set_step("hold" + self.step[-1], self.timeout_s)
             self.hold_from = now
-        elif self.step in ("hold1", "hold2") and now - self.hold_from >= self.hold_s:
+        elif self.step in ("hold1", "hold2", "hold3") and now - self.hold_from >= self.hold_s:
             means, why = self.held(now)
             if means is None:
                 if now >= self.step_until:
@@ -256,11 +354,14 @@ class Body(Node):
                     self.message = f"{STEPS[self.step]} ({why})"
                 return
             self.poses.append(means)
-            if self.step == "hold1":
-                self.set_step("pose2", self.countdown_s)
+            if self.step in ("hold1", "hold2"):
+                self.set_step("pose" + str(int(self.step[-1]) + 1), self.countdown_s)
                 return
             self.step = "idle"
-            cal, problems = solve(*self.poses)
+            cal, problems = solve(*self.poses[:2])
+            if not problems:
+                cal["joystick"], problem = joystick(cal, self.poses[2])
+                problems = [problem] if problem else []
             if problems:
                 self.message = "Calibration failed: " + ". ".join(problems) + \
                     (". The previous calibration is still in use" if self.cal else "")
@@ -274,15 +375,24 @@ class Body(Node):
 
     def tick(self):
         now = time.monotonic()
+        self.check_drift(now)
         if self.step != "idle":
             self.calibrate_step(now)
         state = {"calibrated": self.cal is not None, "message": self.message, "step": self.step,
-                 "countdown": round(self.step_until - now, 1) if self.step in ("pose1", "pose2") else None,
+                 "countdown": round(self.step_until - now, 1) if self.step in ("pose1", "pose2", "pose3") else None,
                  "boards": {s: self.latest(s) is not None for s in SEGMENTS}}
         if self.cal:
             state["quality"] = self.cal.get("quality")
             state["calibrated_at"] = self.cal.get("time")
+            state["joystick"] = self.cal.get("joystick")
             state.update(self.measure())
+        drift = self.drifting()
+        if drift:
+            board, rate = drift
+            state["drift"] = {"board": board, "rate_dps": round(rate, 1)}
+            state["warning"] = (f"The {NAMES[board]} board (IMU {SEGMENTS.index(board) + 1}) seems to be drifting: "
+                                f"turning about {rate:.0f} degrees a second on its own while the other boards are "
+                                "still. Lay it flat on the table, keep it still and press its Recalibrate gyro button")
         msg = String()
         msg.data = json.dumps(state)
         self.state_pub.publish(msg)

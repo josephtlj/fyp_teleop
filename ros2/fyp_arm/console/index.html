@@ -46,6 +46,13 @@ li{margin:3px 0}
 a{color:var(--acc)}
 .speed{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
 .speed input{width:120px;margin:0}
+.check{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);cursor:pointer}
+details.help{margin:4px 0 12px;font-size:13px;color:var(--muted)}
+details.help summary{cursor:pointer;color:var(--ink);font-weight:600;padding:4px 0;list-style-position:inside}
+details.help summary:hover{color:var(--acc)}
+details.help h3{font-size:13px;color:var(--ink);margin:10px 0 2px}
+details.help ol,details.help ul{margin:2px 0 6px;padding-left:20px}
+details.help li{margin:2px 0}
 select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);border-radius:7px;background:transparent;color:var(--ink)}
 .step{border:1px solid var(--rule);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
 .step.active{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent)}
@@ -82,26 +89,75 @@ select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);
     <div id="msg"></div>
 
     <h2>Body calibration (three boards)</h2>
-    <p class="sub">Strap <b>IMU 1</b> flat on your breastbone, <b>IMU 2</b> on the outer side of your upper arm just
-      above the elbow, and <b>IMU 3</b> on the back of your forearm where a watch sits, any way round but firmly.
-      Press <b>Calibrate</b> and follow the two poses. Each pose gets a countdown, then holds for a second.
-      Redo it whenever a board is strapped on again. The grey figure in the 3D view is you, facing the same way as the
-      robot.</p>
+    <details class="help">
+      <summary>How to calibrate</summary>
+      <h3>Strap on the boards</h3>
+      <ul>
+        <li><b>IMU 1:</b> flat on your breastbone</li>
+        <li><b>IMU 2:</b> outer side of your upper arm, just above the elbow</li>
+        <li><b>IMU 3:</b> back of your forearm, where a watch sits</li>
+        <li>Any way round, but firmly</li>
+      </ul>
+      <h3>Press Calibrate and hold each pose</h3>
+      <ol>
+        <li>Stand straight, facing the same way as the robot. Arm hanging straight down</li>
+        <li>Straight arm forward at shoulder height, palm down</li>
+        <li>Hand on your belly button as if holding a joystick there</li>
+      </ol>
+      <ul>
+        <li>Each pose gets a 10 s countdown, then holds still for 1 s</li>
+        <li>Redo it whenever a board is strapped on again</li>
+        <li>The grey figure in the 3D view is you, facing the same way as the robot</li>
+      </ul>
+    </details>
     <div class="bar">
       <button class="primary" id="bCal">Calibrate</button>
     </div>
     <div class="step" id="bStep">-</div>
     <ul class="readings" id="bStatus"></ul>
+    <details class="help">
+      <summary>Recalibrate a board's gyro</summary>
+      <ul>
+        <li>Needed when a board drifts: it turns on its own while you hold still, and the warning above names it</li>
+        <li>Each board measures its gyro offset when switched on, so switch the boards on while they lie still</li>
+        <li>Lay the board flat on the table and do not touch it for 10 s, then press its button</li>
+        <li>It refuses if the board moves, keeping the old offset</li>
+      </ul>
+      <div class="bar">
+        <button data-gyro="torso">Torso (IMU 1)</button>
+        <button data-gyro="upper_arm">Upper arm (IMU 2)</button>
+        <button data-gyro="forearm">Forearm (IMU 3)</button>
+      </div>
+      <ul class="readings" id="gStatus"></ul>
+    </details>
 
     <h2>Teleop</h2>
-    <p class="sub"><b>Task space</b>: the gripper follows your wrist like a crane hook, moving 0.4 times as far in
-      the same directions, and twisting your forearm turns the wrist roll. It needs the body calibration. Pressing
-      <b>Preview</b> puts the gripper at a ready point in front of the robot, and from there it follows how your wrist
-      moves, so start from any comfortable pose. The orange ball is where your wrist is asking the gripper to go: when
-      the blue ghost arm cannot reach it, the ghost stops at the nearest point it can reach. The teal shell is everywhere
-      task space can put the gripping point, within every joint's limits, above the table margin and clear of the base. <b>Joint mode</b> is the
-      first prototype: the upper arm board swings the base and raises the shoulder. Only the translucent blue ghost
-      moves. Live teleop is switched off for now.</p>
+    <details class="help">
+      <summary>How teleop works</summary>
+      <h3>Task space</h3>
+      <ul>
+        <li>The gripper follows your hand like a crane hook, 0.4 times as far, in the same directions</li>
+        <li>Hand on your belly button (calibration pose 3) puts the gripper where the arm sits in its rest pose</li>
+        <li>Your belly stops your hand going back, just as the rest pose is as far back as the arm folds</li>
+        <li>Twisting your forearm turns the wrist roll</li>
+        <li>Needs the body calibration</li>
+      </ul>
+      <h3>In the 3D view</h3>
+      <ul>
+        <li><b>Orange ball:</b> where your hand is asking the gripper to go</li>
+        <li><b>Blue ghost arm:</b> where the arm would go. It stops at the nearest point it can reach</li>
+        <li><b>Teal shell:</b> everywhere the gripper can reach, within the joint limits, above the table and clear of the base</li>
+      </ul>
+      <h3>Joint mode</h3>
+      <ul>
+        <li>The first prototype: the upper arm board swings the base and raises the shoulder</li>
+      </ul>
+      <h3>Modes</h3>
+      <ul>
+        <li><b>Preview:</b> only the blue ghost moves</li>
+        <li><b>Teleop on:</b> switched off for now</li>
+      </ul>
+    </details>
     <div class="bar">
       <select id="tMap" title="How your arm drives the robot">
         <option value="task">Task space</option>
@@ -110,7 +166,7 @@ select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);
       <button class="primary" id="tPreview">Preview</button>
       <button id="tOn" disabled title="Switched off for now: only Preview is available">Teleop on</button>
       <button class="danger" id="tOff">Teleop off</button>
-      <label class="speed"><input type="checkbox" id="reach" checked> Show reach</label>
+      <label class="check"><input type="checkbox" id="reach" checked> Show reach</label>
     </div>
     <ul class="readings" id="tStatus"><li><span class="k">Status</span><span class="v">unknown</span></li></ul>
 
@@ -426,7 +482,7 @@ function render(s) {
   if (t.mode === "off" || t.active === "joint") rows.push(
     ["IMU 2", t.board_ok === false ? "no data" : t.imu_age_ms != null ? `data ${t.imu_age_ms} ms old` : "-"]);
   if (task) rows.push(
-    ["Wrist moved", xyz(task.wrist_moved)],
+    [task.reference === "joystick" ? "Hand from joystick position" : "Hand moved since start", xyz(task.hand_moved)],
     ["Gripper target", xyz(task.target)],
     ["Gripper reaches", task.moved ? `out of reach by ${task.miss_mm} mm, stopped at the nearest point` : "yes"],
     ["Gripper tilt", `${f(task.pitch)} (0 is level)`]);
@@ -486,6 +542,12 @@ function renderBody(b) {
       ["Elbow bend", deg(b.elbow)]);
   }
   $("bStatus").replaceChildren(...listRows(rows));
+  const g = state.gyrocal || {};
+  $("gStatus").replaceChildren(...listRows(Object.entries(g).map(([k, r]) => [names[k],
+    r.running ? `recalibrating, keep it still (${r.left_s} s)` :
+    r.ok ? `done, offset ${r.offset_dps.map(v => v.toFixed(1)).join(", ")} deg/s` :
+    `refused, the board moved (${r.sd_dps.toFixed(1)} deg/s). Lay it down and try again`])));
+  document.querySelectorAll("[data-gyro]").forEach(b => b.disabled = !!(g[b.dataset.gyro] && g[b.dataset.gyro].running));
 }
 
 async function poll() {
@@ -507,6 +569,7 @@ $("home").onclick = () => post("/api/home");
 $("rest").onclick = () => post("/api/rest");
 $("imu").onclick = () => post("/api/imu");
 // Preview is a toggle: pressing it again during preview ends it.
+document.querySelectorAll("[data-gyro]").forEach(b => b.onclick = () => post("/api/gyrocal", { board: b.dataset.gyro }));
 $("bCal").onclick = () => post("/api/body", { command: state && state.body && state.body.step && state.body.step !== "idle" ? "cancel" : "calibrate" });
 $("tPreview").onclick = () => post("/api/teleop", state && state.teleop && state.teleop.mode === "preview"
   ? { mode: "off" } : { mode: "preview", mapping: $("tMap").value });

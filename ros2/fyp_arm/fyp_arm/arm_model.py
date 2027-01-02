@@ -1,4 +1,4 @@
-"""Arm models for task-space teleop: where the operator's wrist is, and the DOFBOT's inverse kinematics.
+"""Arm models for task-space teleop: where the operator's hand is, and the DOFBOT's inverse kinematics.
 
 Both work in the robot's base frame: x forward, y to the left, z up (m). The operator's body frame from
 the body node uses the same axes, so a hand moved to the operator's left moves the gripper to the
@@ -23,11 +23,13 @@ L3 = 0.078149 + 0.068091  # wrist pitch to the gripping point between the finger
 JOINTS = ("arm1_Joint", "arm2_Joint", "arm3_Joint", "arm4_Joint")
 
 
-def human_wrist(upper, forearm, l_upper=0.30, l_forearm=0.27):
-    """The operator's wrist relative to the shoulder, from the upper arm and forearm directions (unit
-    vectors in the body frame) and typical segment lengths (m). The lengths only set how far the hand
-    moves for a given change of angle, so they need not match the operator's arm."""
-    return tuple(l_upper * u + l_forearm * f for u, f in zip(upper, forearm))
+def human_hand(upper, forearm, l_upper=0.30, l_hand=0.35):
+    """The middle of the operator's palm relative to the shoulder, from the upper arm and forearm
+    directions (unit vectors in the body frame) and typical lengths (m): shoulder to elbow, and elbow to
+    the middle of the palm. The forearm board sits above the wrist and cannot see the wrist bend, so the
+    hand is taken as straight on from the forearm, as it is when holding a joystick. The lengths only set
+    how far the hand moves for a given change of angle, so they need not match the operator's arm."""
+    return tuple(l_upper * u + l_hand * f for u, f in zip(upper, forearm))
 
 
 def fk(q):
@@ -77,7 +79,13 @@ class ServoMap:
 
     def __init__(self, path):
         with open(path) as f:
-            self.joints = {j["name"]: j for j in yaml.safe_load(f)["joints"]}
+            data = yaml.safe_load(f)
+        self.joints = {j["name"]: j for j in data["joints"]}
+        self.rest = [float(v) for v in data["rest_deg"]]  # servo 1 to 6 in the folded rest pose
+
+    def rest_joints(self):
+        """Joint angles {name: rad} of the arm joints in the rest pose."""
+        return {n: self.to_rad(n, self.rest[self.servo(n) - 1]) for n in JOINTS}
 
     def servo(self, name):
         return self.joints[name]["servo"]
