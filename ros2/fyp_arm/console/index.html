@@ -112,6 +112,7 @@ select{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);
     </details>
     <div class="bar">
       <button class="primary" id="bCal">Calibrate</button>
+      <label class="check"><input type="checkbox" id="human" checked> Show human model</label>
     </div>
     <div class="step" id="bStep">-</div>
     <ul class="readings" id="bStatus"></ul>
@@ -344,7 +345,7 @@ function aim(name, dir) {
   b.updateMatrixWorld(true);
 }
 function drawFigure(b) {
-  const show = !!(b && b.calibrated && b.torso);
+  const show = !!(b && b.calibrated && b.torso) && $("human").checked;
   figure.visible = show && !human;
   if (human) human.root.visible = show;
   if (!show) return;
